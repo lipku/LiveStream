@@ -9,8 +9,23 @@
 
 import sys, os
 
+# ── PyInstaller 兼容：资源路径解析 ──────────────────────────────────────────
+#  开发模式：基于 __file__ 向上找到 backend/ 目录
+#  打包模式：sys._MEIPASS 是 PyInstaller 的临时解压目录，资源都放在其根下
+def _get_backend_dir() -> str:
+    """返回 backend/ 目录的绝对路径，兼容开发与 PyInstaller 打包"""
+    if getattr(sys, "frozen", False):
+        return sys._MEIPASS
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _resolve_resource(*segments: str) -> str:
+    """拼接资源路径。打包后相对 sys._MEIPASS，开发模式相对 backend/。"""
+    return os.path.join(_get_backend_dir(), *segments)
+
+
 # 确保 backend/ 在 sys.path 中（支持从任意目录启动）
-_backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_backend_dir = _get_backend_dir()
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
@@ -136,9 +151,13 @@ from app.api import router
 app.include_router(router)
 
 # 生产模式：托管前端编译产物
-import os as _os
-_frontend_dist = _os.path.join(_backend_dir, "..", "frontend", "dist")
-if _os.path.isdir(_frontend_dist):
+# 开发模式：frontend/dist 在 backend/ 的父目录下
+# PyInstaller 打包：frontend/dist 通过 --add-data 打入 sys._MEIPASS/frontend/dist
+if getattr(sys, "frozen", False):
+    _frontend_dist = os.path.join(sys._MEIPASS, "frontend", "dist")
+else:
+    _frontend_dist = os.path.join(_backend_dir, "..", "frontend", "dist")
+if os.path.isdir(_frontend_dist):
     from fastapi.staticfiles import StaticFiles
     app.mount("/", StaticFiles(directory=_frontend_dist, html=True), name="frontend")
     logger.info(f"Serving frontend from: {_frontend_dist}")
@@ -152,5 +171,5 @@ if __name__ == "__main__":
         "app.main:app",
         host=settings.app_host,
         port=settings.app_port,
-        reload=True,
+        reload=False,
     )
