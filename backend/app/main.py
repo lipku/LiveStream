@@ -102,7 +102,10 @@ async def lifespan(app: FastAPI):
     # 3. 初始化 LiveTalking 客户端
     from app.services.livetalking_client import LiveTalkingClient
 
-    app.state.lt_client = LiveTalkingClient(base_url=s.livetalking_base_url)
+    app.state.lt_client = LiveTalkingClient(
+        base_url=s.livetalking_base_url,
+        multiavatar_random=settings.multiavatar_random,
+    )
     logger.info(f"LiveTalking client initialized: {s.livetalking_base_url}")
 
     # 4. 播放队列和弹幕采集器在直播启动时懒初始化

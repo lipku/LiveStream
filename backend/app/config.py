@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     app_port: int = 8020
     cors_origins: str = "*"
 
+    # ── Multi-avatar ──
+    # 开启后，send_text/send_audio 在存在多个角色时随机选择一个 avatar 发送
+    multiavatar_random: bool = True
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

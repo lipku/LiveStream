@@ -127,7 +127,10 @@ async def reload_settings(db: AsyncSession = Depends(get_db)):
     app.state.llm_service = new_llm
 
     # 重建 LiveTalking client
-    app.state.lt_client = LiveTalkingClient(base_url=s.livetalking_base_url)
+    app.state.lt_client = LiveTalkingClient(
+        base_url=s.livetalking_base_url,
+        multiavatar_random=_settings.multiavatar_random,
+    )
 
     logger.info("Settings reloaded")
     return {"code": 0, "msg": "ok"}
@@ -442,9 +445,9 @@ async def start_livestream(req: LivestreamStartRequest):
         if item.type == "video" and item.content:
             await lt_client.load_media(item.content)
         elif item.type == "audio" and item.content:
-            await lt_client.send_audio(item.content)
+            await lt_client.send_audio(item.content, item.metadata.get("avatarid"))
         else:
-            await lt_client.send_text(item.content)
+            await lt_client.send_text(item.content, item.metadata.get("avatarid"))
         await _broadcast_status({
             "type": "playback_started",
             "item_id": item.id,
@@ -479,12 +482,14 @@ async def start_livestream(req: LivestreamStartRequest):
 
         llm = app.state.llm_service
         if msg.msg_type == "danmaku" and llm:
-            reply = await llm.generate_reply(msg.content, msg.sender)
+            reply, avatarid = await llm.generate_reply(
+                msg.content, msg.sender, avatars=lt_client.multiavatar
+            )
             if reply:
                 from app.services.play_queue import QueueItem
                 await queue.put_high(QueueItem(
                     type="text", content=reply, source="danmaku",
-                    metadata={"sender": msg.sender, "original": msg.content},
+                    metadata={"sender": msg.sender, "original": msg.content, "avatarid": avatarid},
                 ))
         elif msg.msg_type == "gift":
             from app.services.play_queue import QueueItem

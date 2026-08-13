@@ -17,6 +17,7 @@
 import asyncio
 import json
 import os
+import random
 from typing import Callable, Optional
 
 import httpx
@@ -27,9 +28,12 @@ from app.utils.logger import logger
 class LiveTalkingClient:
     """管理与 LiveTalking 服务器的连接（HTTP + SSE）"""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8010"):
+    def __init__(self, base_url: str = "http://127.0.0.1:8010", multiavatar_random: bool = False):
         self.base_url = base_url.rstrip("/")
         self.session_id: Optional[str] = None
+        # 多角色：multiavatar 来自 LiveTalking admin sessions API，random 开关来自 env
+        self.multiavatar: list[dict] = []
+        self.multiavatar_random = multiavatar_random
         self._http: Optional[httpx.AsyncClient] = None
         self._sse_task: Optional[asyncio.Task] = None
         self._playback_callbacks: list[Callable] = []
@@ -60,6 +64,31 @@ class LiveTalkingClient:
         self.session_id = session_id
         logger.info(f"LiveTalking session set: {session_id}")
 
+    async def fetch_multiavatar(self) -> list[dict]:
+        """获取当前 session 的 multiavatar 配置（来自 admin sessions API）"""
+        if not self.session_id:
+            self.multiavatar = []
+            return []
+        sessions = await self.fetch_sessions()
+        for s in sessions:
+            if s.get("sessionid") == self.session_id:
+                raw = s.get("multiavatar") or []
+                self.multiavatar = [
+                    a for a in raw
+                    if isinstance(a, dict) and (a.get("avatarid") or a.get("avatar_id"))
+                ]
+                logger.info(f"Fetched {len(self.multiavatar)} avatars for session {self.session_id}")
+                return self.multiavatar
+        self.multiavatar = []
+        return []
+
+    def _pick_random_avatar(self) -> Optional[str]:
+        """如开启随机形象且存在多个 avatar，随机返回一个 avatarid"""
+        if not self.multiavatar_random or len(self.multiavatar) < 2:
+            return None
+        avatar = random.choice(self.multiavatar)
+        return avatar.get("avatarid") or avatar.get("avatar_id")
+
     # ── 连接 ──────────────────────────────────────────────────────
 
     async def connect(self):
@@ -68,6 +97,9 @@ class LiveTalkingClient:
             raise ValueError("session_id not set, call set_session() first")
 
         self._running = True
+
+        # 获取多角色配置（供随机形象 / LLM 自动选择角色使用）
+        await self.fetch_multiavatar()
 
         # 启动 SSE 监听
         self._sse_task = asyncio.create_task(self._sse_connect())
@@ -163,26 +195,35 @@ class LiveTalkingClient:
 
     # ── 发送 ──────────────────────────────────────────────────────
 
-    async def send_text(self, text: str):
-        """通过 /human 接口发送文字（echo 模式直接 TTS）"""
+    async def send_text(self, text: str, avatarid: Optional[str] = None):
+        """通过 /human 接口发送文字（echo 模式直接 TTS）。
+
+        avatarid 显式传入时优先使用（如 LLM 自动选择的角色）；
+        否则在开启随机形象且存在多个角色时随机选择。
+        """
         if not self._http:
             raise RuntimeError("Not connected")
 
-        resp = await self._http.post(
-            f"{self.base_url}/human",
-            json={
-                "sessionid": self.session_id,
-                "text": text,
-                "type": "echo",
-            },
-        )
+        avatarid = avatarid or self._pick_random_avatar()
+        payload = {
+            "sessionid": self.session_id,
+            "text": text,
+            "type": "echo",
+        }
+        if avatarid:
+            payload["avatarid"] = avatarid
+
+        resp = await self._http.post(f"{self.base_url}/human", json=payload)
         data = resp.json()
         if data.get("code") != 0:
             logger.warning(f"LiveTalking /human returned error: {data}")
         return data
 
-    async def send_audio(self, audio_path: str):
-        """通过 /humanaudio 接口上传音频文件"""
+    async def send_audio(self, audio_path: str, avatarid: Optional[str] = None):
+        """通过 /humanaudio 接口上传音频文件。
+
+        avatarid 语义同 send_text。
+        """
         if not self._http:
             raise RuntimeError("Not connected")
 
@@ -190,10 +231,15 @@ class LiveTalkingClient:
             logger.error(f"Audio file not found: {audio_path}")
             return {"code": -1, "msg": "File not found"}
 
+        avatarid = avatarid or self._pick_random_avatar()
+        data = {"sessionid": self.session_id}
+        if avatarid:
+            data["avatarid"] = avatarid
+
         with open(audio_path, "rb") as f:
             resp = await self._http.post(
                 f"{self.base_url}/humanaudio",
-                data={"sessionid": self.session_id},
+                data=data,
                 files={"file": (os.path.basename(audio_path), f)},
             )
         data = resp.json()

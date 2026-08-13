@@ -3,6 +3,7 @@
 ###############################################################################
 
 import os
+import re
 from typing import AsyncIterator
 
 from openai import AsyncOpenAI
@@ -102,10 +103,16 @@ class LLMService:
 
     # ── 弹幕回复生成 ──────────────────────────────────────────────
 
-    async def generate_reply(self, message: str, sender: str) -> str:
-        """为弹幕生成回复（非流式，直接返回完整结果）"""
+    async def generate_reply(
+        self, message: str, sender: str, avatars: list[dict] | None = None
+    ) -> tuple[str, str]:
+        """为弹幕生成回复，返回 (reply, avatarid)。
+
+        当传入多个角色时，LLM 自动选择最合适的角色并返回 avatarid，
+        否则 avatarid 为空（由发送端随机兜底）。
+        """
         if self.client is None:
-            return ""
+            return "", ""
 
         # 检索知识库
         kb_context = ""
@@ -119,6 +126,11 @@ class LLMService:
 
         messages = self._build_messages(message, sender, kb_context)
 
+        # 多角色路由：注入角色列表，要求 LLM 首行输出 AVATAR:<id>
+        avatar_list = self._avatar_list(avatars)
+        if avatar_list:
+            messages[0]["content"] += "\n\n" + self._avatar_router_prompt(avatar_list)
+
         try:
             response = await self.client.chat.completions.create(
                 model=self.llm_model,
@@ -129,14 +141,62 @@ class LLMService:
             reply = response.choices[0].message.content or ""
             reply = reply.strip()
 
-            # 记录到记忆
+            # 解析 AVATAR 标记
+            avatarid = ""
+            if avatar_list:
+                reply, avatarid = self._parse_avatar_reply(reply, avatar_list)
+
+            # 记录到记忆（去掉 AVATAR 标记后的正文）
             self.add_to_memory(sender, "user", message)
             self.add_to_memory(sender, "assistant", reply)
 
-            return reply
+            return reply, avatarid
         except Exception as e:
             logger.error(f"LLM generate failed: {e}")
-            return ""
+            return "", ""
+
+    @staticmethod
+    def _avatar_list(avatars: list[dict] | None) -> list[dict]:
+        """规范化角色列表，返回 [{avatarid, desc}]"""
+        if not avatars:
+            return []
+        result = []
+        for a in avatars:
+            if not isinstance(a, dict):
+                continue
+            avatarid = a.get("avatarid") or a.get("avatar_id")
+            if avatarid:
+                result.append({"avatarid": avatarid, "desc": a.get("desc", "")})
+        return result
+
+    @staticmethod
+    def _avatar_router_prompt(avatar_list: list[dict]) -> str:
+        """构建多角色路由指令，要求 LLM 首行输出 AVATAR:<id>"""
+        lines = [
+            "直播间当前有多个数字人形象，请根据弹幕内容选择最合适的一个回答：",
+        ]
+        for a in avatar_list:
+            lines.append(f"- {a['avatarid']}: {a['desc']}")
+        lines.extend([
+            "输出格式（严格遵守）：",
+            "第一行：AVATAR:<角色id>",
+            "后续每行：该角色的口语化回复内容",
+            "第一行只能输出 AVATAR:<id>，不能有其他内容。",
+        ])
+        return "\n".join(lines)
+
+    @staticmethod
+    def _parse_avatar_reply(reply: str, avatar_list: list[dict]) -> tuple[str, str]:
+        """解析 LLM 首行 AVATAR:<id> 标记，返回 (正文, avatarid)"""
+        valid = {a["avatarid"] for a in avatar_list}
+        first_line = reply.split("\n", 1)[0].strip()
+        m = re.match(r"^AVATAR:(\S+)", first_line)
+        if m and m.group(1) in valid:
+            avatarid = m.group(1)
+            body = reply.split("\n", 1)[1].strip() if "\n" in reply else ""
+            return body, avatarid
+        # 未识别标记：保留原文，不指定角色（由发送端兜底）
+        return reply, ""
 
     async def generate_reply_stream(self, message: str, sender: str) -> AsyncIterator[str]:
         """流式生成弹幕回复，按标点分句 yield"""
