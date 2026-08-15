@@ -12,7 +12,7 @@ from typing import Callable, Awaitable
 @dataclass
 class DanmakuMessage:
     """统一的弹幕/事件消息格式"""
-    platform: str              # "bilibili" | "douyin" | "kuaishou"
+    platform: str              # "bilibili" | "douyin" | "wxlive" | "tiktok" | "kuaishou"
     sender: str                # 发送者昵称
     content: str               # 消息内容
     timestamp: float = field(default_factory=time.time)

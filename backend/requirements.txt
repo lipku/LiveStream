@@ -26,6 +26,7 @@ websockets>=12.0
 
 # Danmaku
 bilibili-api-python>=16.0.0
+TikTokLive>=6.0.0
 
 # Config & Env
 pydantic>=2.0.0

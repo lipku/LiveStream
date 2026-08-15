@@ -38,11 +38,17 @@
             <el-option label="抖音" value="douyin" />
             <el-option label="视频号" value="wxlive" />
             <el-option label="B站" value="bilibili" />
+            <el-option label="TikTok" value="tiktok" />
           </el-select>
         </el-col>
-        <!-- 房间号（仅 B 站需要） -->
-        <el-col v-if="platform === 'bilibili'" :span="3">
-          <el-input v-model="roomId" placeholder="房间号" size="default" :disabled="store.running" />
+        <!-- 房间号（B 站需要）；TikTok 需要用户名 unique_id -->
+        <el-col v-if="platform === 'bilibili' || platform === 'tiktok'" :span="3">
+          <el-input
+            v-model="roomId"
+            :placeholder="platform === 'tiktok' ? 'TikTok 用户名' : '房间号'"
+            size="default"
+            :disabled="store.running"
+          />
         </el-col>
         <!-- 控制按钮 -->
         <el-col :span="5">
@@ -162,7 +168,7 @@ async function quickMock(type: string, sender: string, content: string) {
 
 const canStart = computed(() => {
   if (!store.sessionId) return false
-  if (platform.value === 'bilibili' && !roomId.value) return false
+  if ((platform.value === 'bilibili' || platform.value === 'tiktok') && !roomId.value) return false
   return true
 })
 

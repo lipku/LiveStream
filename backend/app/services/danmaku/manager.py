@@ -39,6 +39,9 @@ class MultiPlatformCollector:
         elif platform == "wxlive":
             from app.services.danmaku.wxlive import WxliveCollector
             self._collector = WxliveCollector(room_id)
+        elif platform == "tiktok":
+            from app.services.danmaku.tiktok import TiktokCollector
+            self._collector = TiktokCollector(room_id)
         elif platform == "kuaishou":
             logger.warning("Kuaishou collector not yet implemented")
             return
