@@ -51,6 +51,9 @@ python app/main.py
 ## 前端 (Web)
 cd frontend && npm run build
 
+## Windows整合包    
+<https://pan.quark.cn/s/a040bf5cb065>  
+
 ## 运行
 
 1. 在 `backend` 目录 `uv run python app/main.py` 启动后会自动打开浏览器控制台（未自动打开时访问 http://127.0.0.1:8020；设置 `AUTO_OPEN_BROWSER=false` 可关闭自动打开）   
