@@ -42,6 +42,9 @@ class MultiPlatformCollector:
         elif platform == "tiktok":
             from app.services.danmaku.tiktok import TiktokCollector
             self._collector = TiktokCollector(room_id)
+        elif platform == "taobao":
+            from app.services.danmaku.taobao import TaobaoCollector
+            self._collector = TaobaoCollector(room_id)
         elif platform == "kuaishou":
             logger.warning("Kuaishou collector not yet implemented")
             return

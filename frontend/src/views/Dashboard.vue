@@ -39,6 +39,7 @@
             <el-option label="视频号" value="wxlive" />
             <el-option label="B站" value="bilibili" />
             <el-option label="TikTok" value="tiktok" />
+            <el-option label="淘宝" value="taobao" />
           </el-select>
         </el-col>
         <!-- 房间号（B 站需要）；TikTok 需要用户名 unique_id -->

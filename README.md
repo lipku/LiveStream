@@ -29,5 +29,6 @@ cd frontend && npm run build
 
 ## 弹幕抓取工具  
 抖音  https://github.com/ape-byte/DouyinBarrageGrab  
-视频号 https://github.com/fire4nt/wxlivespy
+视频号 https://github.com/fire4nt/wxlivespy  
+淘宝  https://github.com/hotdogarea/chrome-taobao-live-crx
 
