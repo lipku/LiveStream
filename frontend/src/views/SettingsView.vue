@@ -41,6 +41,25 @@
       </el-form>
     </el-card>
 
+    <el-card style="margin-bottom: 20px">
+      <template #header><span>TTS 预合成</span></template>
+      <el-form :model="form" label-width="160px" style="max-width: 600px">
+        <el-form-item label="启用 TTS 预合成">
+          <el-switch v-model="form.tts_enabled" />
+          <span style="margin-left: 12px; color: #999; font-size: 12px">开启后，文本会先合成为音频再进入播放队列</span>
+        </el-form-item>
+        <el-form-item label="接口地址">
+          <el-input v-model="form.tts_base_url" placeholder="http://127.0.0.1:8080/v1/audio/speech" />
+        </el-form-item>
+        <el-form-item label="TTS Model">
+          <el-input v-model="form.tts_model" placeholder="index-tts2.5" />
+        </el-form-item>
+        <el-form-item label="音色">
+          <el-input v-model="form.tts_voice" placeholder="edgetts" />
+        </el-form-item>
+      </el-form>
+    </el-card>
+
     <el-row>
       <el-button type="primary" @click="handleSave" :loading="saving">保存配置</el-button>
       <el-button @click="handleReload" :loading="reloading" type="warning">应用并重启服务</el-button>
@@ -65,6 +84,10 @@ const form = reactive({
   embedding_api_key: '',
   embedding_base_url: '',
   embedding_model: '',
+  tts_enabled: false,
+  tts_base_url: '',
+  tts_model: '',
+  tts_voice: '',
 })
 
 onMounted(async () => {

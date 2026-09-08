@@ -112,6 +112,13 @@ class AppSettings(Base):
     embedding_base_url: Mapped[str] = mapped_column(String(300), default="https://dashscope.aliyuncs.com/compatible-mode/v1")
     embedding_model: Mapped[str] = mapped_column(String(100), default="text-embedding-v4")
 
+    # ── TTS 预合成 ──
+    # 开启后，text 类型的队列项在入队时先调用 OpenAI 兼容接口合成为音频
+    tts_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    tts_base_url: Mapped[str] = mapped_column(String(300), default="http://127.0.0.1:8080/v1/audio/speech")
+    tts_model: Mapped[str] = mapped_column(String(100), default="indextts2")
+    tts_voice: Mapped[str] = mapped_column(String(100), default="edge")
+
     def to_dict(self) -> dict:
         return {c.name: getattr(self, c.name) for c in self.__table__.columns
                 if c.name not in ('id',)}
@@ -126,6 +133,10 @@ class AppSettings(Base):
             "embedding_api_key": "",
             "embedding_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "embedding_model": "text-embedding-v4",
+            "tts_enabled": False,
+            "tts_base_url": "http://127.0.0.1:8080/v1/audio/speech",
+            "tts_model": "index-tts2.5",
+            "tts_voice": "edgetts",
         }
 
 

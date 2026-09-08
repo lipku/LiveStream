@@ -108,6 +108,19 @@ async def lifespan(app: FastAPI):
     )
     logger.info(f"LiveTalking client initialized: {s.livetalking_base_url}")
 
+    # 3.5 初始化 TTS 预合成服务
+    from app.services.tts_service import TTSService
+
+    app.state.tts_service = TTSService(
+        enabled=s.tts_enabled,
+        base_url=s.tts_base_url,
+        model=s.tts_model,
+        voice=s.tts_voice,
+        temp_dir=settings.tts_temp_dir,
+        retention_days=settings.tts_retention_days,
+    )
+    logger.info(f"TTS service initialized: enabled={s.tts_enabled}, model={s.tts_model}")
+
     # 4. 播放队列和弹幕采集器在直播启动时懒初始化
     app.state.play_queue = None
     app.state.collector = None
@@ -118,6 +131,11 @@ async def lifespan(app: FastAPI):
     if app.state.collector:
         try:
             await app.state.collector.disconnect()
+        except Exception:
+            pass
+    if app.state.tts_service:
+        try:
+            await app.state.tts_service.close()
         except Exception:
             pass
 
@@ -140,6 +158,7 @@ app.add_middleware(
 # 设置默认 state（lifespan 启动后会被覆盖）
 app.state.llm_service = None
 app.state.lt_client = None
+app.state.tts_service = None
 app.state.play_queue = None
 app.state.collector = None
 

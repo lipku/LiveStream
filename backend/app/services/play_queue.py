@@ -31,11 +31,12 @@ class QueueItem:
 class PlayQueue:
     """线程安全的双 deque 优先播放队列"""
 
-    def __init__(self, script_manager=None):
+    def __init__(self, script_manager=None, tts=None):
         self._high = collections.deque()
         self._low = collections.deque()
         self._lock = asyncio.Lock()
         self._script_manager = script_manager
+        self._tts = tts  # TTSService（可选，用于 text 预合成为音频）
         self._auto_fill_task: Optional[asyncio.Task] = None
         self._min_size = 2
         self._fill_interval = 3.0
@@ -60,6 +61,7 @@ class PlayQueue:
     async def put_high(self, item: QueueItem):
         """高优先级入队（追加到高优队尾，同优先级 FIFO）"""
         item.level = "high"
+        await self._maybe_tts(item)
         async with self._lock:
             self._high.append(item)
         logger.info(f"Queue put_high: [{item.source}] {item.content[:50]}... (high={len(self._high)}, low={len(self._low)})")
@@ -68,10 +70,24 @@ class PlayQueue:
     async def put_low(self, item: QueueItem):
         """低优先级入队（追加到低优队尾，同优先级 FIFO）"""
         item.level = "low"
+        await self._maybe_tts(item)
         async with self._lock:
             self._low.append(item)
         logger.info(f"Queue put_low: [{item.source}] {item.content[:50]}... (high={len(self._high)}, low={len(self._low)})")
         await self._notify_change()
+
+    async def _maybe_tts(self, item: QueueItem):
+        """若开启 TTS 预合成且 item 为 text，则调用 TTS 接口转为音频路径。
+
+        在加锁前执行，避免阻塞队列其它操作；失败则保持原 text 项不变。
+        """
+        if item.type != "text" or not self._tts:
+            return
+        path = await self._tts.synthesize(item.content)
+        if path:
+            item.metadata["original_text"] = item.content
+            item.type = "audio"
+            item.content = path
 
     # ── 出队 ──────────────────────────────────────────────────────
 
@@ -158,3 +174,7 @@ class PlayQueue:
     def set_script_manager(self, script_manager):
         """设置话术管理器（延迟注入）"""
         self._script_manager = script_manager
+
+    def set_tts(self, tts):
+        """设置 TTS 服务（延迟注入，配置重载后更新）"""
+        self._tts = tts

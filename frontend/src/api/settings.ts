@@ -8,6 +8,10 @@ export interface AppSettingsData {
   embedding_api_key: string
   embedding_base_url: string
   embedding_model: string
+  tts_enabled: boolean
+  tts_base_url: string
+  tts_model: string
+  tts_voice: string
 }
 
 export async function getSettings(): Promise<AppSettingsData> {

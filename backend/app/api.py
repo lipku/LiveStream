@@ -132,6 +132,22 @@ async def reload_settings(db: AsyncSession = Depends(get_db)):
         multiavatar_random=_settings.multiavatar_random,
     )
 
+    # 重建 TTS service
+    from app.services.tts_service import TTSService
+    if app.state.tts_service:
+        await app.state.tts_service.close()
+    app.state.tts_service = TTSService(
+        enabled=s.tts_enabled,
+        base_url=s.tts_base_url,
+        model=s.tts_model,
+        voice=s.tts_voice,
+        temp_dir=_settings.tts_temp_dir,
+        retention_days=_settings.tts_retention_days,
+    )
+    # 同步到已存在的播放队列
+    if app.state.play_queue:
+        app.state.play_queue.set_tts(app.state.tts_service)
+
     logger.info("Settings reloaded")
     return {"code": 0, "msg": "ok"}
 
@@ -408,7 +424,7 @@ async def _get_or_create_queue():
 
     if app.state.play_queue is None:
         script_mgr = ScriptManager(async_session)
-        queue = PlayQueue(script_manager=script_mgr)
+        queue = PlayQueue(script_manager=script_mgr, tts=getattr(app.state, 'tts_service', None))
         app.state.play_queue = queue
         app.state.script_manager = script_mgr
 
