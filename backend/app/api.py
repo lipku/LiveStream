@@ -6,6 +6,7 @@ import os, uuid, json, asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -273,6 +274,30 @@ async def upload_file(
     return {"code": 0, "file_path": script.file_path}
 
 
+@router.get("/api/scripts/{script_id}/file", tags=["scripts"])
+async def get_script_file(script_id: int, db: AsyncSession = Depends(get_db)):
+    """返回话术的音频文件，供前端试听（浏览器 audio 直接引用）。
+
+    只服务上传目录内的文件：视频话术存的是 LiveTalking 上的 customvideo 路径，
+    不在本机、也不是可直接播放的视频文件。
+    """
+    result = await db.execute(select(Script).where(Script.id == script_id))
+    script = result.scalar_one_or_none()
+    if script is None:
+        raise HTTPException(status_code=404, detail="话术不存在")
+    if not script.file_path:
+        raise HTTPException(status_code=404, detail="该话术还没有音频文件")
+
+    path = os.path.abspath(script.file_path)
+    upload_root = os.path.abspath(UPLOAD_DIR)
+    if not path.startswith(upload_root + os.sep):
+        raise HTTPException(status_code=403, detail="该话术的文件不在本机上传目录内")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="音频文件不存在")
+
+    return FileResponse(path)
+
+
 # ═══════════════════════════════════════════════════════════════════
 #  Knowledge Base
 # ═══════════════════════════════════════════════════════════════════
@@ -518,6 +543,15 @@ async def start_livestream(req: LivestreamStartRequest):
                 msg.content, msg.sender, avatars=lt_client.multiavatar
             )
             if reply:
+                # 回复先上弹幕流，让观众看到「提问 → 回答」的完整一来一回
+                await _broadcast({
+                    "type": "reply",
+                    "platform": msg.platform,
+                    "sender": llm.persona.get("name") or "数字人",
+                    "content": reply,
+                    "reply_to": msg.sender,
+                    "timestamp": datetime.now().timestamp(),
+                })
                 from app.services.play_queue import QueueItem
                 await queue.put_high(QueueItem(
                     type="text", content=reply, source="danmaku",

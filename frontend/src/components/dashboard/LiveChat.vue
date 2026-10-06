@@ -18,7 +18,12 @@
         <el-tag :type="tagType(evt.type)" size="small" style="margin-right: 6px">
           {{ tagLabel(evt.type) }}
         </el-tag>
-        <span style="color: #409eff; margin-right: 6px">{{ evt.sender }}</span>
+        <span :style="{ color: evt.type === 'reply' ? '#67c23a' : '#409eff', marginRight: '6px' }">
+          {{ evt.sender }}
+        </span>
+        <span v-if="evt.type === 'reply' && evt.reply_to" style="color: #c0c4cc; margin-right: 6px">
+          @{{ evt.reply_to }}
+        </span>
         <span>{{ evt.content }}</span>
       </div>
     </div>
@@ -36,12 +41,16 @@ const events = ref<DanmakuEvent[]>([])
 const scrollRef = ref<HTMLElement>()
 
 function tagType(type: string): string {
-  const map: Record<string, string> = { danmaku: '', gift: 'danger', follow: 'success', enter: 'info' }
+  const map: Record<string, string> = {
+    danmaku: '', gift: 'danger', follow: 'success', enter: 'info', reply: 'success',
+  }
   return map[type] || ''
 }
 
 function tagLabel(type: string): string {
-  const map: Record<string, string> = { danmaku: '弹幕', gift: '礼物', follow: '关注', enter: '进入' }
+  const map: Record<string, string> = {
+    danmaku: '弹幕', gift: '礼物', follow: '关注', enter: '进入', reply: '回答',
+  }
   return map[type] || type
 }
 
@@ -52,6 +61,7 @@ function handleMessage(msg: any) {
     sender: msg.sender || '',
     content: msg.content || '',
     timestamp: msg.timestamp || Date.now(),
+    reply_to: msg.reply_to || '',
   }
   events.value.push(evt)
   // Keep max 200 items
@@ -71,6 +81,8 @@ onMounted(() => {
   wsClient.on('gift', handleMessage)
   wsClient.on('follow', handleMessage)
   wsClient.on('enter', handleMessage)
+  // 大模型对弹幕的回复，由后端在入队前广播
+  wsClient.on('reply', handleMessage)
 })
 
 onUnmounted(() => {
@@ -78,5 +90,6 @@ onUnmounted(() => {
   wsClient.off('gift', handleMessage)
   wsClient.off('follow', handleMessage)
   wsClient.off('enter', handleMessage)
+  wsClient.off('reply', handleMessage)
 })
 </script>

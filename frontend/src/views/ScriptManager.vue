@@ -40,8 +40,22 @@
         <el-table-column label="操作" width="120">
           <template #default="{ row }">
             <el-button size="small" type="danger" @click="handleDelete(row.id)" text>删除</el-button>
+
+            <!-- 音频话术：试听（文件由后端 /api/scripts/{id}/file 提供） -->
+            <el-button
+              v-if="row.type === 'audio'"
+              size="small"
+              type="primary"
+              text
+              :disabled="!row.file_path"
+              @click="handlePlay(row)"
+            >
+              {{ playingId === row.id ? '停止' : '播放' }}
+            </el-button>
+
+            <!-- 视频话术与尚未上传文件的文字话术：维持上传 -->
             <el-upload
-              v-if="row.type === 'audio' || row.type === 'video' || !row.content"
+              v-else-if="row.type === 'video' || !row.content"
               :show-file-list="false"
               :before-upload="(f: UploadFile) => handleUpload(row.id, f)"
               :accept="row.type === 'video' ? 'video/*' : 'audio/*'"
@@ -55,20 +69,31 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <!-- 试听用的音频元素，全列表共用一个 -->
+    <audio ref="audioEl" @ended="playingId = null" @error="onPlayError" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onActivated, onDeactivated, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { useScriptsStore } from '@/stores/scripts'
-import { deleteScript, toggleScript, uploadFile } from '@/api/scripts'
+import { deleteScript, scriptFileUrl, toggleScript, uploadFile } from '@/api/scripts'
+import type { Script } from '@/types'
 import ScriptForm from '@/components/scripts/ScriptForm.vue'
 
 const store = useScriptsStore()
 
-onMounted(() => store.fetchAll())
+const audioEl = ref<HTMLAudioElement>()
+/** 正在试听的话术 id，null 表示没有在播 */
+const playingId = ref<number | null>(null)
+
+// 视图被 keep-alive 缓存，用 onActivated 让列表和地址保持一致
+onActivated(() => store.fetchAll())
+// 切走时停掉试听，避免在后台继续响
+onDeactivated(stopPlay)
 
 const TYPE_LABELS: Record<string, string> = { text: '文字', audio: '音频', video: '视频' }
 function typeLabel(t: string): string { return TYPE_LABELS[t] || t }
@@ -89,12 +114,51 @@ async function handleToggle(row: any) {
 async function handleDelete(id: number) {
   try {
     await ElMessageBox.confirm('确认删除？', '提示', { type: 'warning' })
+    if (playingId.value === id) stopPlay() // 文件已删，先停下试听
     await deleteScript(id)
     ElMessage.success('已删除')
     await store.fetchAll()
   } catch {
     // cancelled or error
   }
+}
+
+function stopPlay() {
+  const el = audioEl.value
+  if (el) {
+    el.pause()
+    el.removeAttribute('src')
+    el.load()
+  }
+  playingId.value = null
+}
+
+/** 播放 / 停止试听；同一时刻只播一条 */
+async function handlePlay(row: Script) {
+  const el = audioEl.value
+  if (!el) return
+
+  if (playingId.value === row.id) {
+    stopPlay()
+    return
+  }
+
+  stopPlay()
+  el.src = scriptFileUrl(row.id)
+  try {
+    await el.play()
+    playingId.value = row.id
+  } catch {
+    // error 事件里已提示，这里只兜底 play() 被拒绝（如浏览器自动播放策略）
+    playingId.value = null
+  }
+}
+
+function onPlayError() {
+  if (playingId.value !== null) {
+    ElMessage.error('音频播放失败，文件可能已被删除')
+  }
+  stopPlay()
 }
 
 async function handleUpload(scriptId: number, file: UploadFile) {

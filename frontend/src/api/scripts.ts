@@ -25,6 +25,11 @@ export async function toggleScript(id: number): Promise<{ enabled: boolean }> {
   return data
 }
 
+/** 音频话术的试听地址（<audio src> 直接引用；相对路径在开发走 Vite 代理，打包后由后端提供） */
+export function scriptFileUrl(scriptId: number): string {
+  return `/api/scripts/${scriptId}/file`
+}
+
 export async function uploadFile(scriptId: number, file: File): Promise<{ file_path: string }> {
   const form = new FormData()
   form.append('script_id', String(scriptId))

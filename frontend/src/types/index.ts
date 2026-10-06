@@ -42,6 +42,8 @@ export interface DanmakuEvent {
   sender: string
   content: string
   timestamp: number
+  /** 仅 type === 'reply'：这条回答的是哪位观众 */
+  reply_to?: string
 }
 
 // ── Queue ──
