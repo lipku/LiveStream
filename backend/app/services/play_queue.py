@@ -123,13 +123,21 @@ class PlayQueue:
         """返回队列当前快照"""
         async with self._lock:
             return {
-                "high": [{"id": i.id, "type": i.type, "source": i.source,
-                          "content_preview": i.content[:80], "level": i.level}
-                         for i in self._high],
-                "low": [{"id": i.id, "type": i.type, "source": i.source,
-                         "content_preview": i.content[:80], "level": i.level}
-                        for i in self._low],
+                "high": [self._item_view(i) for i in self._high],
+                "low": [self._item_view(i) for i in self._low],
             }
+
+    @staticmethod
+    def _item_view(item: QueueItem) -> dict:
+        """队列项的前端视图：content_preview 是正文，title 是来源标题"""
+        return {
+            "id": item.id,
+            "type": item.type,
+            "source": item.source,
+            "title": item.metadata.get("title", ""),
+            "content_preview": item.content[:80],
+            "level": item.level,
+        }
 
     async def clear(self):
         """清空队列"""

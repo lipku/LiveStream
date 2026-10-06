@@ -1,12 +1,12 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { QueueItem } from '@/types'
+import type { PlayingItem, QueueItem } from '@/types'
 import { wsClient } from '@/api/ws'
 
 export const useQueueStore = defineStore('queue', () => {
   const highItems = ref<QueueItem[]>([])
   const lowItems = ref<QueueItem[]>([])
-  const currentItem = ref<{ id: string; source: string; content_preview: string } | null>(null)
+  const currentItem = ref<PlayingItem | null>(null)
 
   function updateFromSnapshot(snapshot: { high: QueueItem[]; low: QueueItem[] }) {
     highItems.value = snapshot.high || []
@@ -36,6 +36,7 @@ export const useQueueStore = defineStore('queue', () => {
       currentItem.value = {
         id: msg.item_id,
         source: msg.source || '',
+        title: msg.title || '',
         content_preview: msg.content_preview || '',
       }
     }

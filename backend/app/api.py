@@ -473,6 +473,7 @@ async def start_livestream(req: LivestreamStartRequest):
             "type": "playback_started",
             "item_id": item.id,
             "source": item.source,
+            "title": item.metadata.get("title", ""),
             "content_preview": item.content[:80],
         })
 
@@ -520,19 +521,25 @@ async def start_livestream(req: LivestreamStartRequest):
                 from app.services.play_queue import QueueItem
                 await queue.put_high(QueueItem(
                     type="text", content=reply, source="danmaku",
-                    metadata={"sender": msg.sender, "original": msg.content, "avatarid": avatarid},
+                    metadata={
+                        "sender": msg.sender,
+                        "original": msg.content,
+                        "avatarid": avatarid,
+                        # 队列里显示的标题：说明这条回复是在回答谁
+                        "title": f"{msg.sender}：{msg.content}",
+                    },
                 ))
         elif msg.msg_type == "gift":
             from app.services.play_queue import QueueItem
             await queue.put_high(QueueItem(
                 type="text", content=f"谢谢{msg.sender}的{msg.content}！", source="gift",
-                metadata={"sender": msg.sender},
+                metadata={"sender": msg.sender, "title": f"{msg.sender} 送出 {msg.content}"},
             ))
         elif msg.msg_type == "follow":
             from app.services.play_queue import QueueItem
             await queue.put_high(QueueItem(
                 type="text", content=f"欢迎{msg.sender}关注直播间！", source="follow",
-                metadata={"sender": msg.sender},
+                metadata={"sender": msg.sender, "title": f"{msg.sender} 关注了直播间"},
             ))
 
     app.state.collector.on_message(on_danmaku)

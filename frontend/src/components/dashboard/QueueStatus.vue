@@ -19,6 +19,9 @@
             {{ sourceLabel(queue.currentItem.source) }}
           </el-tag>
         </div>
+        <div v-if="queue.currentItem.title" class="queue-item__title">
+          {{ queue.currentItem.title }}
+        </div>
         <span style="color: #f56c6c; font-weight: 600">
           {{ queue.currentItem.content_preview }}
         </span>
@@ -36,6 +39,7 @@
         style="padding: 6px 8px; margin-bottom: 4px; background: #fef0c7; border-radius: 4px; font-size: 12px"
       >
         <el-tag size="small" :type="sourceTag(item.source)">{{ sourceLabel(item.source) }}</el-tag>
+        <div v-if="item.title" class="queue-item__title">{{ item.title }}</div>
         <span style="margin-left: 6px; color: #666">{{ item.content_preview }}</span>
       </div>
     </div>
@@ -51,6 +55,7 @@
         style="padding: 6px 8px; margin-bottom: 4px; background: #f4f4f5; border-radius: 4px; font-size: 12px"
       >
         <el-tag size="small" type="info">话术</el-tag>
+        <div v-if="item.title" class="queue-item__title">{{ item.title }}</div>
         <span style="margin-left: 6px; color: #666">{{ item.content_preview }}</span>
       </div>
     </div>
@@ -79,3 +84,16 @@ function sourceTag(source: string): string {
   return map[source] || 'info'
 }
 </script>
+
+<style scoped>
+/* 标题在标签下方的独立一行，过长时省略而不是撑破卡片 */
+.queue-item__title {
+  margin: 4px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #303133;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

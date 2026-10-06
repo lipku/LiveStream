@@ -49,8 +49,18 @@ export interface QueueItem {
   id: string
   type: string
   source: string
+  /** 来源标题：话术标题 / 「观众A：弹幕内容」等，可能为空 */
+  title: string
   content_preview: string
   level: 'high' | 'low'
+}
+
+/** 正在播放的队列项（playback_started 广播） */
+export interface PlayingItem {
+  id: string
+  source: string
+  title: string
+  content_preview: string
 }
 
 export interface QueueSnapshot {
