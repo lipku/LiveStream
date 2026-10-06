@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { getLivestreamStatus, startLivestream as apiStart, stopLivestream as apiStop, getLivetalkingSessions } from '@/api/livestream'
-import type { LivestreamStatus, LivetalkingSession } from '@/types'
+import { getSettings } from '@/api/settings'
+import type { LivetalkingSession } from '@/types'
 import { wsClient } from '@/api/ws'
 
 export const useLivestreamStore = defineStore('livestream', () => {
@@ -11,8 +12,13 @@ export const useLivestreamStore = defineStore('livestream', () => {
   const danmakuCount = ref(0)
   const isSpeaking = ref(false)
   const ltBaseUrl = ref('http://127.0.0.1:8010')
+  /** LiveTalking 输出方式，webrtc 时前端才直连播放 */
+  const ltTransport = ref('webrtc')
   const ltSessions = ref<LivetalkingSession[]>([])
   const fetchingSessions = ref(false)
+
+  /** 前端是否需要自己发 offer 播放视频（仅 webrtc 模式） */
+  const useWebrtc = computed(() => ltTransport.value === 'webrtc')
 
   async function fetchStatus() {
     try {
@@ -24,6 +30,21 @@ export const useLivestreamStore = defineStore('livestream', () => {
       isSpeaking.value = status.is_speaking
     } catch {
       // ignore
+    }
+  }
+
+  /** LiveTalking 地址与输出方式来自后端配置（webrtc 时前端需直连它发起 offer） */
+  async function fetchLtBaseUrl() {
+    try {
+      const settings = await getSettings()
+      if (settings.livetalking_base_url) {
+        ltBaseUrl.value = settings.livetalking_base_url
+      }
+      if (settings.livetalking_transport) {
+        ltTransport.value = settings.livetalking_transport
+      }
+    } catch {
+      // ignore，保留默认值
     }
   }
 
@@ -45,11 +66,13 @@ export const useLivestreamStore = defineStore('livestream', () => {
     roomId.value = rid
     sessionId.value = sid
     danmakuCount.value = 0
+    isSpeaking.value = false
   }
 
   async function stopLive() {
     await apiStop()
     running.value = false
+    isSpeaking.value = false
   }
 
   // Listen to WebSocket status events
@@ -61,9 +84,13 @@ export const useLivestreamStore = defineStore('livestream', () => {
   wsClient.on('danmaku', () => { danmakuCount.value++ })
   wsClient.on('gift', () => { danmakuCount.value++ })
 
+  // 非 webrtc 模式前端拿不到 datachannel，说话状态由后端 WS 广播驱动
+  wsClient.on('playback_started', () => { isSpeaking.value = true })
+  wsClient.on('playback_ended', () => { isSpeaking.value = false })
+
   return {
     running, roomId, sessionId, danmakuCount, isSpeaking,
-    ltBaseUrl, ltSessions, fetchingSessions,
-    fetchStatus, fetchSessions, startLive, stopLive,
+    ltBaseUrl, ltTransport, useWebrtc, ltSessions, fetchingSessions,
+    fetchStatus, fetchLtBaseUrl, fetchSessions, startLive, stopLive,
   }
 })

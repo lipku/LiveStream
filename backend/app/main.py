@@ -105,8 +105,9 @@ async def lifespan(app: FastAPI):
     app.state.lt_client = LiveTalkingClient(
         base_url=s.livetalking_base_url,
         multiavatar_random=settings.multiavatar_random,
+        transport=s.livetalking_transport,
     )
-    logger.info(f"LiveTalking client initialized: {s.livetalking_base_url}")
+    logger.info(f"LiveTalking client initialized: {s.livetalking_base_url} (transport={s.livetalking_transport})")
 
     # 3.5 初始化 TTS 预合成服务
     from app.services.tts_service import TTSService

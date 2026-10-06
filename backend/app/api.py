@@ -126,10 +126,11 @@ async def reload_settings(db: AsyncSession = Depends(get_db)):
         logger.warning(f"Knowledge base re-init skipped: {e}")
     app.state.llm_service = new_llm
 
-    # 重建 LiveTalking client
+    # 重建 LiveTalking client（transport 决定播放事件走 datachannel 还是 SSE）
     app.state.lt_client = LiveTalkingClient(
         base_url=s.livetalking_base_url,
         multiavatar_random=_settings.multiavatar_random,
+        transport=s.livetalking_transport,
     )
 
     # 重建 TTS service
@@ -436,6 +437,7 @@ async def start_livestream(req: LivestreamStartRequest):
     """启动直播：连接弹幕 + 连接数字人 + 启动队列"""
     from app.main import app
     from app.database import async_session
+    from app.services.livetalking_client import DEFAULT_SESSION_ID, use_sse_for
 
     llm = app.state.llm_service
     lt_client = app.state.lt_client
@@ -450,10 +452,13 @@ async def start_livestream(req: LivestreamStartRequest):
         llm.persona = persona.to_dict()
 
     # 2. 连接 LiveTalking
-    lt_client.set_session(req.session_id)
+    #    webrtc   — session 由前端 offer 创建，播放结束走前端 datachannel → /ws
+    #    其他     — LiveTalking 启动时已建好 session（virtualcam/rtmp 固定为 '0'），播放结束走后端 SSE
+    session_id = req.session_id or DEFAULT_SESSION_ID
+    lt_client.set_session(session_id)
     await lt_client.connect()
 
-    # ── 播放调度（SSE 主力 + 轮询兜底）──
+    # ── 播放调度 ──
     _playback_lock = asyncio.Lock()       # 防止重复出队
 
     async def do_send(item):
@@ -484,10 +489,20 @@ async def start_livestream(req: LivestreamStartRequest):
                 await asyncio.sleep(0.3)
             await do_send(item)
 
-    # SSE 回调（主力）
-    async def on_playback_end():
-        await try_play_next()
-    lt_client.on_playback_ended(on_playback_end)
+    # 播放结束触发下一条：
+    #   webrtc — 前端 datachannel 收到 status:end 后经 /ws 通知 → app.state._try_play_next
+    #   其他   — 后端 SSE 收到 status:end 直接回调
+    app.state._try_play_next = try_play_next
+    if use_sse_for(lt_client.transport):
+        async def on_sse_playback_ended():
+            # 前端不连视频，用 WS 事件驱动「说话中」状态显示
+            await _broadcast_status({"type": "playback_ended"})
+            await try_play_next()
+
+        lt_client.on_playback_ended(on_sse_playback_ended)
+        logger.info(f"Playback driven by backend SSE (transport={lt_client.transport})")
+    else:
+        logger.info("Playback driven by frontend datachannel")
 
     # 3. 连接弹幕平台
     app.state.collector = MultiPlatformCollector()
@@ -531,14 +546,14 @@ async def start_livestream(req: LivestreamStartRequest):
     # 5. 记录直播状态
     app.state._livestream_running = True
     app.state._room_id = req.room_id
-    app.state._session_id = req.session_id
+    app.state._session_id = session_id
     app.state._danmaku_count = 0
 
     # 6. 首次触发：手动启动第一次出队播放
     asyncio.create_task(try_play_next())
 
     await _broadcast_status({"type": "status_change", "running": True, "room_id": req.room_id})
-    logger.info(f"Livestream started: room={req.room_id}, session={req.session_id}")
+    logger.info(f"Livestream started: room={req.room_id}, session={session_id}, transport={lt_client.transport}")
     return {"code": 0, "msg": "ok"}
 
 
@@ -574,6 +589,7 @@ async def stop_livestream():
     if app.state.lt_client:
         await app.state.lt_client.disconnect()
 
+    app.state._try_play_next = None
     app.state._livestream_running = False
     await _broadcast_status({"type": "status_change", "running": False})
     logger.info("Livestream stopped")
@@ -673,14 +689,24 @@ async def _broadcast(data: dict):
 
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
-    """前端 WebSocket 连接"""
+    """前端 WebSocket 连接（双向：下行广播事件，上行播放控制）"""
     await ws.accept()
     _ws_clients.add(ws)
     logger.info(f"Frontend WS connected (total={len(_ws_clients)})")
     try:
         while True:
-            # 仅保持连接存活，实际数据通过 _broadcast 发送
-            data = await ws.receive_text()
+            raw = await ws.receive_text()
+            # 上行消息：前端 datachannel 收到 status:end 后通知后端播下一条
+            try:
+                data = json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if data.get("type") == "playback_ended":
+                from app.main import app
+                handler = getattr(app.state, "_try_play_next", None)
+                if handler:
+                    logger.info("Playback ended (from frontend datachannel)")
+                    asyncio.create_task(handler())
     except WebSocketDisconnect:
         pass
     except Exception as e:

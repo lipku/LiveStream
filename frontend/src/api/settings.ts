@@ -2,6 +2,8 @@ import client from './client'
 
 export interface AppSettingsData {
   livetalking_base_url: string
+  /** LiveTalking 输出方式：webrtc 前端直连；其他（virtualcam/rtmp/rtcpush/livekit）后端 SSE 驱动 */
+  livetalking_transport: string
   llm_api_key: string
   llm_base_url: string
   llm_model: string

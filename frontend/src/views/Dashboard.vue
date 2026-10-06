@@ -2,38 +2,11 @@
   <div>
     <h1 style="margin: 0 0 20px 0; font-size: 22px">直播控制面板</h1>
 
-    <!-- Session 选择 + 控制按钮 -->
+    <!-- 控制按钮 -->
     <el-card style="margin-bottom: 20px">
       <el-row :gutter="16" align="middle">
-        <!-- LiveTalking URL -->
-        <!-- <el-col :span="6">
-          <el-input v-model="store.ltBaseUrl" placeholder="LiveTalking URL" size="default">
-            <template #prepend>URL</template>
-          </el-input>
-        </el-col> -->
-        <!-- Session 选择 -->
-        <el-col :span="8">
-          <el-select
-            v-model="store.sessionId"
-            placeholder="选择 LiveTalking Session"
-            style="width: 100%"
-            :loading="store.fetchingSessions"
-          >
-            <el-option
-              v-for="s in store.ltSessions"
-              :key="s.sessionid"
-              :label="`${s.sessionid.slice(0, 8)}... (${s.model || '?'} / ${s.transport || '?'})`"
-              :value="s.sessionid"
-            />
-          </el-select>
-        </el-col>
-        <el-col :span="2">
-          <el-button @click="store.fetchSessions()" :loading="store.fetchingSessions" type="primary" plain>
-            刷新
-          </el-button>
-        </el-col>
         <!-- 平台 -->
-        <el-col :span="3">
+        <el-col :span="4">
           <el-select v-model="platform" :disabled="store.running" size="default" style="width: 100%">
             <el-option label="抖音" value="douyin" />
             <el-option label="视频号" value="wxlive" />
@@ -43,7 +16,7 @@
           </el-select>
         </el-col>
         <!-- 房间号（B 站需要）；TikTok 需要用户名 unique_id -->
-        <el-col v-if="platform === 'bilibili' || platform === 'tiktok'" :span="3">
+        <el-col v-if="platform === 'bilibili' || platform === 'tiktok'" :span="4">
           <el-input
             v-model="roomId"
             :placeholder="platform === 'tiktok' ? 'TikTok 用户名' : '房间号'"
@@ -57,6 +30,7 @@
             v-if="!store.running"
             type="success"
             :disabled="!canStart"
+            :loading="connecting"
             @click="handleStart"
           >
             <el-icon><VideoPlay /></el-icon> 开始直播
@@ -64,12 +38,24 @@
           <el-button v-else type="danger" @click="handleStop">
             <el-icon><VideoPause /></el-icon> 停止直播
           </el-button>
-          <!-- <el-button v-if="store.running" @click="handleInterrupt" type="warning" plain>
-            打断
-          </el-button> -->
+        </el-col>
+        <el-col :span="11">
+          <span style="color: #909399; font-size: 13px">
+            <template v-if="store.useWebrtc">
+              数字人视频由本机直连 LiveTalking（{{ store.ltBaseUrl }}）建立 WebRTC 连接
+            </template>
+            <template v-else>
+              输出方式为 {{ store.ltTransport }}：浏览器不播放视频，画面由 LiveTalking 输出到{{ transportTarget }}
+            </template>
+          </span>
         </el-col>
       </el-row>
     </el-card>
+
+    <!-- 数字人画面 + 字幕（仅 webrtc 模式浏览器可播放） -->
+    <div v-if="store.useWebrtc" style="margin-bottom: 20px">
+      <AvatarPlayer ref="playerRef" />
+    </div>
 
     <!-- 模拟弹幕测试 -->
     <el-card v-if="store.running" style="margin-bottom: 20px">
@@ -119,9 +105,14 @@
         {{ store.running ? '直播中' : '已停止' }}
       </el-tag>
       <span v-if="store.running" style="margin-left: 12px">
-        房间: {{ store.roomId }} | Session: {{ store.sessionId?.slice(0, 12) }}... |
+        房间: {{ store.roomId }} |
+        <template v-if="store.useWebrtc">Session: {{ store.sessionId?.slice(0, 12) }}... |</template>
+        <template v-else>输出: {{ store.ltTransport }} |</template>
         弹幕数: {{ store.danmakuCount }}
       </span>
+      <el-tag v-if="speaking" type="warning" size="small" style="margin-left: 12px">
+        数字人说话中
+      </el-tag>
     </div>
   </div>
 </template>
@@ -133,12 +124,15 @@ import { useLivestreamStore } from '@/stores/livestream'
 import { useQueueStore } from '@/stores/queue'
 import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
+import AvatarPlayer from '@/components/dashboard/AvatarPlayer.vue'
 import client from '@/api/client'
 
 const store = useLivestreamStore()
 const queueStore = useQueueStore()
+const playerRef = ref<InstanceType<typeof AvatarPlayer>>()
 const roomId = ref('')
 const platform = ref('douyin')
+const connecting = ref(false)
 
 const mockType = ref('danmaku')
 const mockSender = ref('测试观众')
@@ -168,43 +162,55 @@ async function quickMock(type: string, sender: string, content: string) {
 }
 
 const canStart = computed(() => {
-  if (!store.sessionId) return false
   if ((platform.value === 'bilibili' || platform.value === 'tiktok') && !roomId.value) return false
   return true
 })
 
+/** 非 webrtc 模式下画面的去向，仅用于提示文案 */
+const transportTarget = computed(() =>
+  store.ltTransport === 'virtualcam' ? '虚拟摄像头' : '流媒体服务器'
+)
+
+/** webrtc 的说话状态来自前端 datachannel，其余来自后端 SSE 经 WS 的广播 */
+const speaking = computed(() =>
+  store.useWebrtc ? playerRef.value?.speaking === true : store.isSpeaking
+)
+
 onMounted(() => {
   store.fetchStatus()
-  store.fetchSessions()
+  store.fetchLtBaseUrl()
 })
 
 async function handleStart() {
+  connecting.value = true
   try {
-    await store.startLive(roomId.value, store.sessionId, platform.value)
+    // webrtc：先直连 LiveTalking 建立 offer，拿到 sessionid 再交给后端驱动播放
+    // 其他 transport：后端用 LiveTalking 预建的 session，播放结束走后端 SSE
+    let sessionId = ''
+    if (store.useWebrtc) {
+      if (!playerRef.value) throw new Error('数字人播放器未就绪')
+      sessionId = await playerRef.value.start(store.ltBaseUrl)
+    }
+    await store.startLive(roomId.value, sessionId, platform.value)
     queueStore.startPolling()
     ElMessage.success('直播已启动')
-  } catch {
-    // error handled by interceptor
+  } catch (err: any) {
+    // 播放器/axios 拦截器已提示自身错误，这里只兜底未提示的情况
+    if (err?.message === '数字人播放器未就绪') ElMessage.error(err.message)
+    playerRef.value?.stop()
+  } finally {
+    connecting.value = false
   }
 }
 
 async function handleStop() {
   try {
+    playerRef.value?.stop()
     await store.stopLive()
     queueStore.stopPolling()
     ElMessage.success('直播已停止')
   } catch {
     // error handled by interceptor
-  }
-}
-
-async function handleInterrupt() {
-  try {
-    const { interruptLivestream } = await import('@/api/livestream')
-    await interruptLivestream()
-    ElMessage.info('已打断')
-  } catch {
-    // ignore
   }
 }
 </script>

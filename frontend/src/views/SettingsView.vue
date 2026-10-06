@@ -8,6 +8,18 @@
         <el-form-item label="LiveTalking URL">
           <el-input v-model="form.livetalking_base_url" placeholder="http://127.0.0.1:8010" />
         </el-form-item>
+        <el-form-item label="输出方式">
+          <el-select v-model="form.livetalking_transport" style="width: 100%">
+            <el-option label="WebRTC（浏览器直连播放）" value="webrtc" />
+            <el-option label="虚拟摄像头（virtualcam）" value="virtualcam" />
+            <el-option label="RTMP 推流" value="rtmp" />
+            <el-option label="WebRTC 推流（rtcpush）" value="rtcpush" />
+            <el-option label="LiveKit" value="livekit" />
+          </el-select>
+          <span style="color: #999; font-size: 12px">
+            需与 LiveTalking 启动时的 --transport 一致。非 WebRTC 时浏览器不播放视频
+          </span>
+        </el-form-item>
       </el-form>
     </el-card>
 
@@ -78,6 +90,7 @@ const reloading = ref(false)
 
 const form = reactive({
   livetalking_base_url: '',
+  livetalking_transport: 'webrtc',
   llm_api_key: '',
   llm_base_url: '',
   llm_model: '',

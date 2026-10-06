@@ -105,6 +105,10 @@ class AppSettings(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     livetalking_base_url: Mapped[str] = mapped_column(String(300), default="http://127.0.0.1:8010")
+    # LiveTalking 输出方式，决定前端的连接方式：
+    #   webrtc   — 前端直连 /offer 建 PeerConnection，说话事件走 datachannel
+    #   其他     — 无浏览器连接（virtualcam/rtmp/rtcpush/livekit），说话事件走后端 SSE
+    livetalking_transport: Mapped[str] = mapped_column(String(20), default="webrtc")
     llm_api_key: Mapped[str] = mapped_column(String(300), default="")
     llm_base_url: Mapped[str] = mapped_column(String(300), default="https://dashscope.aliyuncs.com/compatible-mode/v1")
     llm_model: Mapped[str] = mapped_column(String(100), default="qwen-plus")
@@ -127,6 +131,7 @@ class AppSettings(Base):
     def defaults(cls) -> dict:
         return {
             "livetalking_base_url": "http://127.0.0.1:8010",
+            "livetalking_transport": "webrtc",
             "llm_api_key": "",
             "llm_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "llm_model": "qwen-plus",

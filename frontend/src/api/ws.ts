@@ -66,6 +66,13 @@ class WSClient {
     this.handlers.get(type)?.delete(handler)
   }
 
+  /** 上行发送（如播放结束通知） */
+  send(msg: Record<string, any>) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(msg))
+    }
+  }
+
   disconnect() {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)

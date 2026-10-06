@@ -1,10 +1,11 @@
 ###############################################################################
 #  LiveTalkingClient — LiveTalking HTTP + SSE 客户端
 #
-#  Session 选择流程:
-#    1. 前端调用 GET /api/livetalking/sessions → 后端转发到 LiveTalking
-#    2. 用户在 Dashboard 从下拉列表选择 sessionid
-#    3. 启动直播时将 sessionid 传入
+#  播放结束事件有两种来源，由 transport 决定：
+#    webrtc           — 前端直连 POST /offer 建 PeerConnection，
+#                       session 由 offer 创建，事件走 datachannel（本类不开 SSE）
+#    其他(virtualcam/rtmp/rtcpush/livekit) — 前端不连视频，
+#                       LiveTalking 启动时已建好 session，本类通过 SSE 收事件
 #
 #  LiveTalking API（参考 docs/api.md）:
 #    POST /human        — 发送文字（type: "echo" 直接 TTS）
@@ -15,21 +16,36 @@
 ###############################################################################
 
 import asyncio
+import inspect
 import json
 import os
 import random
 from typing import Callable, Optional
 
-import httpx
 import aiohttp
+import httpx
 from app.utils.logger import logger
+
+# 非 webrtc 模式下 LiveTalking 启动时预建的 session id
+DEFAULT_SESSION_ID = "0"
+
+
+def use_sse_for(transport: str) -> bool:
+    """webrtc 走 datachannel，其余 transport 走 SSE"""
+    return (transport or "webrtc") != "webrtc"
 
 
 class LiveTalkingClient:
-    """管理与 LiveTalking 服务器的连接（HTTP + SSE）"""
+    """管理与 LiveTalking 服务器的连接（HTTP，非 webrtc 模式额外开 SSE）"""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8010", multiavatar_random: bool = False):
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8010",
+        multiavatar_random: bool = False,
+        transport: str = "webrtc",
+    ):
         self.base_url = base_url.rstrip("/")
+        self.transport = transport or "webrtc"
         self.session_id: Optional[str] = None
         # 多角色：multiavatar 来自 LiveTalking admin sessions API，random 开关来自 env
         self.multiavatar: list[dict] = []
@@ -92,21 +108,27 @@ class LiveTalkingClient:
     # ── 连接 ──────────────────────────────────────────────────────
 
     async def connect(self):
-        """建立 HTTP 客户端 + SSE 连接"""
+        """绑定 session；非 webrtc 模式额外启动 SSE 监听"""
         if not self.session_id:
             raise ValueError("session_id not set, call set_session() first")
+
+        # 重复 connect 时先清掉上一次的监听与回调，避免任务泄漏 / 重复触发
+        if self._sse_task or self._playback_callbacks:
+            await self.disconnect()
 
         self._running = True
 
         # 获取多角色配置（供随机形象 / LLM 自动选择角色使用）
         await self.fetch_multiavatar()
 
-        # 启动 SSE 监听
-        self._sse_task = asyncio.create_task(self._sse_connect())
-        logger.info(f"LiveTalkingClient connected via SSE (session={self.session_id})")
+        if use_sse_for(self.transport):
+            self._sse_task = asyncio.create_task(self._sse_connect())
+            logger.info(f"LiveTalkingClient connected via SSE (transport={self.transport}, session={self.session_id})")
+        else:
+            logger.info(f"LiveTalkingClient connected (transport=webrtc, session={self.session_id})")
 
     async def disconnect(self):
-        """断开连接"""
+        """断开连接，停止 SSE 监听"""
         self._running = False
 
         if self._sse_task:
@@ -117,15 +139,10 @@ class LiveTalkingClient:
                 pass
             self._sse_task = None
 
-        # if self._http:
-        #     await self._http.aclose()
-        #     self._http = None
-
         self._playback_callbacks.clear()
-
         logger.info("LiveTalkingClient disconnected")
 
-    # ── SSE 监听（播放状态）────────────────────────────────────────
+    # ── SSE 监听（非 webrtc 模式的播放状态）─────────────────────────
 
     async def _sse_connect(self):
         """SSE 客户端：GET /sse?sessionid=... → 监听播放 start/end 事件"""
@@ -138,16 +155,15 @@ class LiveTalkingClient:
             session = None
             try:
                 session = aiohttp.ClientSession()
-                # 使用 aiohttp 流式读取 SSE
                 async with session.get(sse_url) as resp:
                     if resp.status != 200:
-                        logger.error(f"SSE connection failed: HTTP {resp.status}")
-                        break
+                        # session 可能还没建好（LiveTalking 未启动/未就绪），退避后重试
+                        logger.warning(f"SSE connection failed: HTTP {resp.status} (session={self.session_id})")
+                        raise aiohttp.ClientError(f"HTTP {resp.status}")
 
                     logger.info(f"SSE connected: {sse_url}")
                     retry_delay = 1
 
-                    # 逐行读取 SSE 流
                     async for line in resp.content:
                         if not self._running:
                             break
@@ -156,19 +172,11 @@ class LiveTalkingClient:
                             if not text or text.startswith(":"):
                                 continue  # SSE 注释行或空行
                             if text.startswith("data: "):
-                                data_str = text[6:]  # 去掉 "data: " 前缀
-                                data = json.loads(data_str)
+                                data = json.loads(text[6:])  # 去掉 "data: " 前缀
                                 status = data.get("status")
                                 if status == "end":
                                     logger.info("LiveTalking playback ended (SSE)")
-                                    for cb in self._playback_callbacks:
-                                        try:
-                                            if asyncio.iscoroutinefunction(cb):
-                                                await cb()
-                                            else:
-                                                cb()
-                                        except Exception as exc:
-                                            logger.warning(f"Playback callback error: {exc}")
+                                    await self._fire_playback_ended()
                                 elif status == "start":
                                     logger.info(f"LiveTalking playback started (SSE): {data.get('text', '')[:50]}")
                         except json.JSONDecodeError:
@@ -192,6 +200,22 @@ class LiveTalkingClient:
                 retry_delay = min(retry_delay * 2, max_retry_delay)
 
         logger.info("SSE listener stopped")
+
+    def on_playback_ended(self, callback: Callable):
+        """注册播放结束回调（一段话说完时触发，用于播放队列下一条）"""
+        self._playback_callbacks.append(callback)
+        logger.info(f"Playback-ended callback registered (total={len(self._playback_callbacks)})")
+
+    async def _fire_playback_ended(self):
+        """通知所有播放结束回调"""
+        for cb in self._playback_callbacks:
+            try:
+                if inspect.iscoroutinefunction(cb):
+                    await cb()
+                else:
+                    cb()
+            except Exception as exc:
+                logger.warning(f"Playback callback error: {exc}")
 
     # ── 发送 ──────────────────────────────────────────────────────
 
@@ -305,9 +329,3 @@ class LiveTalkingClient:
             return data.get("data", False)
         except Exception:
             return False
-
-    # ── 回调 ──────────────────────────────────────────────────────
-
-    def on_playback_ended(self, callback: Callable):
-        """注册播放结束回调"""
-        self._playback_callbacks.append(callback)

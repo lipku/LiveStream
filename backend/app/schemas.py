@@ -85,7 +85,8 @@ class DanmakuEvent(BaseModel):
 
 class LivestreamStartRequest(BaseModel):
     room_id: str = Field(default="")
-    session_id: str = Field(..., min_length=1)
+    # webrtc 模式传前端 offer 返回的 sessionid；其他 transport 留空（后端用 LiveTalking 预建的 "0"）
+    session_id: str = Field(default="")
     platform: str = Field(default="bilibili")
 
 
