@@ -132,8 +132,8 @@
 
 <script setup lang="ts">
 import { ref, computed, onActivated, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { useRoute, onBeforeRouteLeave } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useLivestreamStore } from '@/stores/livestream'
 import { useQueueStore } from '@/stores/queue'
 import LiveChat from '@/components/dashboard/LiveChat.vue'
@@ -257,12 +257,38 @@ async function handleStart() {
 
 async function handleStop() {
   try {
-    playerRef.value?.stop()
-    await store.stopLive()
-    queueStore.stopPolling()
+    await doStop()
     ElMessage.success('直播已停止')
   } catch {
     // error handled by interceptor
   }
 }
+
+/** 停止直播的公共逻辑：播放器、后端、队列轮询一起收尾 */
+async function doStop() {
+  playerRef.value?.stop()
+  await store.stopLive()
+  queueStore.stopPolling()
+}
+
+// 直播中切换页面时，先提示关闭直播；确认后自动停止并放行，取消则留在本页
+onBeforeRouteLeave(async () => {
+  if (!store.running) return true
+  try {
+    await ElMessageBox.confirm(
+      '直播正在进行中，离开前请先关闭直播。是否停止直播并离开？',
+      '请先关闭直播',
+      { type: 'warning', confirmButtonText: '停止并离开', cancelButtonText: '取消' }
+    )
+  } catch {
+    // 取消或点右上角关闭：留在本页
+    return false
+  }
+  try {
+    await doStop()
+  } catch {
+    // error handled by interceptor
+  }
+  return true
+})
 </script>
