@@ -5,6 +5,8 @@
  * offer 返回的 sessionid 再传给后端用于驱动播放。
  */
 
+import type { OfferParams } from '@/types'
+
 export interface OfferResponse {
   code?: number
   msg?: string
@@ -13,10 +15,15 @@ export interface OfferResponse {
   sessionid: string
 }
 
-/** POST {baseUrl}/offer — SDP 交换，返回 answer + sessionid */
+/**
+ * POST {baseUrl}/offer — SDP 交换，返回 answer + sessionid
+ *
+ * 可附带 avatar / model / multiavatar_config，服务端据此选择会话使用的形象
+ * （见 LiveTalking app.py::build_avatar_session）。
+ */
 export async function postOffer(
   baseUrl: string,
-  body: { sdp: string; type: RTCSdpType }
+  body: { sdp: string; type: RTCSdpType } & OfferParams
 ): Promise<OfferResponse> {
   const resp = await fetch(`${baseUrl.replace(/\/$/, '')}/offer`, {
     method: 'POST',

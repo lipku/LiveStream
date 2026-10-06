@@ -84,7 +84,9 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getSettings, updateSettings, reloadSettings } from '@/api/settings'
+import { useLivestreamStore } from '@/stores/livestream'
 
+const livestream = useLivestreamStore()
 const saving = ref(false)
 const reloading = ref(false)
 
@@ -113,7 +115,9 @@ onMounted(async () => {
 async function handleSave() {
   saving.value = true
   try {
-    await updateSettings(form)
+    const updated = await updateSettings(form)
+    // 立即同步到 store：其他页面被 keep-alive 缓存，不会重新读取配置
+    livestream.setLtConfig(updated.livetalking_base_url, updated.livetalking_transport)
     ElMessage.success('配置已保存')
   } finally {
     saving.value = false
@@ -123,7 +127,8 @@ async function handleSave() {
 async function handleReload() {
   reloading.value = true
   try {
-    await updateSettings(form)
+    const updated = await updateSettings(form)
+    livestream.setLtConfig(updated.livetalking_base_url, updated.livetalking_transport)
     await reloadSettings()
     ElMessage.success('配置已应用，LLM 和 Embedding 已重载')
   } catch { /* error handled by interceptor */ }

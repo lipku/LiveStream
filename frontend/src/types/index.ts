@@ -82,3 +82,50 @@ export interface WSMessage {
   type: string
   [key: string]: any
 }
+
+// ── Avatar（形象管理，来自 LiveTalking /api/admin/avatars）──
+export interface AdminAvatar {
+  avatar_id: string
+  name: string
+  description: string
+  model_type: string
+  /** pending / running / completed / failed / '' */
+  status: string
+  thumbnail: string
+  created_at: string
+  updated_at: string
+}
+
+/** LiveTalking 生成任务状态 */
+export interface AvatarTask {
+  task_id: string
+  model_type: string
+  avatar_id: string
+  status: string
+  progress: number
+  error_msg: string
+}
+
+// ── 动作编排（multiavatar，来自 LiveTalking /api/admin/multiavatar）──
+/** 实时切换形象列表项（不含 imgcache_num） */
+export interface MultiavatarItem {
+  avatarid: string
+  desc?: string
+}
+
+export interface MultiavatarAction {
+  id: number
+  name: string
+  avatar_id: string
+  multiavatar_config: MultiavatarItem[]
+  description: string
+  created_at: string
+  updated_at: string
+}
+
+/** 发起 WebRTC offer 时可附带的会话参数 */
+export interface OfferParams {
+  avatar?: string
+  model?: string
+  multiavatar_config?: string
+}

@@ -7,7 +7,6 @@
         <el-icon :size="42"><VideoCamera /></el-icon>
         <span>{{ starting ? '正在连接数字人...' : '未连接数字人' }}</span>
       </div>
-      <div class="avatar-player__subtitle" ref="subtitleContainer"></div>
     </div>
     <div class="avatar-player__footer">
       <el-tag :type="connected ? 'success' : 'info'" size="small">
@@ -29,10 +28,10 @@ import { VideoCamera } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { postOffer } from '@/api/livetalking'
 import { wsClient } from '@/api/ws'
+import type { OfferParams } from '@/types'
 
 const videoElement = ref<HTMLVideoElement>()
 const audioElement = ref<HTMLAudioElement>()
-const subtitleContainer = ref<HTMLDivElement>()
 
 const connected = ref(false)
 const starting = ref(false)
@@ -42,23 +41,6 @@ const sessionId = ref('')
 let pc: RTCPeerConnection | null = null
 let dc: RTCDataChannel | null = null
 
-/** 每条 start 事件对应一句字幕 */
-function displaySubtitle(from: 'user' | 'ai', text: string) {
-  const container = subtitleContainer.value
-  if (!container || !text) return
-
-  const line = document.createElement('div')
-  line.className = `avatar-player__msg avatar-player__msg--${from}`
-  line.innerText = text
-  container.appendChild(line)
-
-  container.scrollTop = container.scrollHeight
-  // 保留最近 6 条
-  while (container.children.length > 6 && container.firstChild) {
-    container.removeChild(container.firstChild)
-  }
-}
-
 function handleDataChannelMessage(evt: MessageEvent) {
   let data: any
   try {
@@ -67,9 +49,9 @@ function handleDataChannelMessage(evt: MessageEvent) {
     return
   }
 
+  // 只用于驱动说话状态，字幕不上屏
   if (data.status === 'start') {
     speaking.value = true
-    displaySubtitle('ai', data.text || '')
   } else if (data.status === 'end') {
     speaking.value = false
     // 通知后端播放结束，触发队列下一条
@@ -91,7 +73,7 @@ function waitIceGathering(pc: RTCPeerConnection): Promise<void> {
   })
 }
 
-async function negotiate(peer: RTCPeerConnection, baseUrl: string) {
+async function negotiate(peer: RTCPeerConnection, baseUrl: string, params?: OfferParams) {
   peer.addTransceiver('video', { direction: 'recvonly' })
   peer.addTransceiver('audio', { direction: 'recvonly' })
 
@@ -100,14 +82,18 @@ async function negotiate(peer: RTCPeerConnection, baseUrl: string) {
   await waitIceGathering(peer)
 
   const local = peer.localDescription!
-  const res = await postOffer(baseUrl, { sdp: local.sdp, type: local.type })
+  const res = await postOffer(baseUrl, { sdp: local.sdp, type: local.type, ...params })
 
   sessionId.value = res.sessionid
   await peer.setRemoteDescription({ sdp: res.sdp, type: res.type } as RTCSessionDescriptionInit)
 }
 
-/** 发起 offer 建立连接，返回 offer 创建的 sessionid */
-async function start(baseUrl: string): Promise<string> {
+/**
+ * 发起 offer 建立连接，返回 offer 创建的 sessionid
+ *
+ * params 可指定本次会话使用的形象（形象管理 / 动作编排页「使用」时传入）。
+ */
+async function start(baseUrl: string, params?: OfferParams): Promise<string> {
   if (pc) stop()
 
   starting.value = true
@@ -139,7 +125,7 @@ async function start(baseUrl: string): Promise<string> {
     channel.addEventListener('close', () => console.log('[datachannel] close'))
     channel.addEventListener('message', handleDataChannelMessage)
 
-    await negotiate(peer, baseUrl)
+    await negotiate(peer, baseUrl, params)
     return sessionId.value
   } catch (err: any) {
     ElMessage.error(err.message || '连接数字人失败')
@@ -162,9 +148,6 @@ function stop() {
   connected.value = false
   speaking.value = false
   sessionId.value = ''
-  if (subtitleContainer.value) {
-    subtitleContainer.value.innerHTML = ''
-  }
 }
 
 onUnmounted(() => {
@@ -200,45 +183,6 @@ defineExpose({ start, stop, connected, speaking, sessionId })
   gap: 10px;
   color: #909399;
   font-size: 13px;
-}
-
-.avatar-player__subtitle {
-  position: absolute;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 70%;
-  max-height: 120px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  pointer-events: none;
-}
-
-.avatar-player__subtitle::-webkit-scrollbar {
-  display: none;
-}
-
-.avatar-player__msg {
-  padding: 4px 12px;
-  border-radius: 10px;
-  font-size: 13px;
-  line-height: 1.5;
-  max-width: 90%;
-  pointer-events: auto;
-}
-
-.avatar-player__msg--ai {
-  align-self: flex-start;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-}
-
-.avatar-player__msg--user {
-  align-self: flex-end;
-  background: rgba(64, 158, 255, 0.85);
-  color: #fff;
 }
 
 .avatar-player__footer {

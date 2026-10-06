@@ -33,16 +33,21 @@ export const useLivestreamStore = defineStore('livestream', () => {
     }
   }
 
+  /**
+   * 写入 LiveTalking 连接配置。
+   * 设置页保存后直接调用：视图被 keep-alive 缓存时不会重新挂载，
+   * 只靠 fetchLtBaseUrl 的话其他页面会一直用旧地址，直到刷新整个页面。
+   */
+  function setLtConfig(baseUrl?: string, transport?: string) {
+    if (baseUrl) ltBaseUrl.value = baseUrl
+    if (transport) ltTransport.value = transport
+  }
+
   /** LiveTalking 地址与输出方式来自后端配置（webrtc 时前端需直连它发起 offer） */
   async function fetchLtBaseUrl() {
     try {
       const settings = await getSettings()
-      if (settings.livetalking_base_url) {
-        ltBaseUrl.value = settings.livetalking_base_url
-      }
-      if (settings.livetalking_transport) {
-        ltTransport.value = settings.livetalking_transport
-      }
+      setLtConfig(settings.livetalking_base_url, settings.livetalking_transport)
     } catch {
       // ignore，保留默认值
     }
@@ -91,6 +96,6 @@ export const useLivestreamStore = defineStore('livestream', () => {
   return {
     running, roomId, sessionId, danmakuCount, isSpeaking,
     ltBaseUrl, ltTransport, useWebrtc, ltSessions, fetchingSessions,
-    fetchStatus, fetchLtBaseUrl, fetchSessions, startLive, stopLive,
+    fetchStatus, fetchLtBaseUrl, setLtConfig, fetchSessions, startLive, stopLive,
   }
 })

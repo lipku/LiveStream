@@ -1,0 +1,442 @@
+<template>
+  <div>
+    <h1 style="margin: 0 0 20px 0; font-size: 22px">动作编排</h1>
+
+    <el-card style="margin-bottom: 20px">
+      <el-row align="middle" :gutter="12">
+        <el-col :span="14">
+          <span style="color: #909399; font-size: 13px">
+            一条编排对应一个 multiavatar_config（实时切换形象列表），共 {{ store.actions.length }} 条
+          </span>
+        </el-col>
+        <el-col :span="10" style="text-align: right">
+          <el-button size="small" :loading="store.loading" @click="reload(true)">刷新</el-button>
+          <el-button type="primary" @click="openCreate">
+            <el-icon><Plus /></el-icon> 新建编排
+          </el-button>
+        </el-col>
+      </el-row>
+    </el-card>
+
+    <el-empty
+      v-if="!store.loading && !store.actions.length"
+      description="还没有动作编排，点击「新建编排」选择主形象与可切换形象"
+    />
+
+    <el-row :gutter="16">
+      <el-col
+        v-for="a in store.actions"
+        :key="a.id"
+        :xs="24"
+        :sm="12"
+        :md="8"
+        :lg="6"
+        style="margin-bottom: 16px"
+      >
+        <el-card class="action-card" :body-style="{ padding: '0' }">
+          <el-image
+            class="action-card__thumb"
+            :src="thumbUrl(a.avatar_id)"
+            fit="cover"
+            lazy
+          >
+            <template #placeholder>
+              <div class="action-card__ph"><el-icon :size="28"><Picture /></el-icon></div>
+            </template>
+            <template #error>
+              <div class="action-card__ph"><el-icon :size="28"><Picture /></el-icon></div>
+            </template>
+          </el-image>
+
+          <div class="action-card__body">
+            <div class="action-card__title">
+              <span class="action-card__name">{{ a.name }}</span>
+              <el-tag size="small" type="info" effect="plain">
+                {{ a.multiavatar_config.length }} 个可切换
+              </el-tag>
+            </div>
+            <div class="action-card__meta">
+              主形象
+              <code>{{ a.avatar_id }}</code>
+              <span v-if="avatarsStore.nameOf(a.avatar_id)" style="color: #909399">
+                {{ avatarsStore.nameOf(a.avatar_id) }}
+              </span>
+            </div>
+
+            <div class="action-card__chips">
+              <template v-if="a.multiavatar_config.length">
+                <el-tag
+                  v-for="item in a.multiavatar_config"
+                  :key="item.avatarid"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ item.avatarid }}
+                </el-tag>
+              </template>
+              <span v-else style="font-size: 12px; color: #c0c4cc">未配置可切换形象</span>
+            </div>
+
+            <div v-if="a.description" class="action-card__desc">{{ a.description }}</div>
+          </div>
+
+          <div class="action-card__actions">
+            <el-button size="small" type="primary" @click="handleUse(a)">使用</el-button>
+            <el-button size="small" @click="openView(a)">查看</el-button>
+            <el-button size="small" @click="openEdit(a)">编辑</el-button>
+            <el-button size="small" type="danger" text @click="handleDelete(a)">删除</el-button>
+          </div>
+        </el-card>
+      </el-col>
+    </el-row>
+
+    <!-- 新建 / 编辑 -->
+    <el-dialog
+      v-model="formVisible"
+      :title="editingId === null ? '新建动作编排' : '编辑动作编排'"
+      width="640px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="90px">
+        <el-form-item label="名称" required>
+          <el-input v-model="form.name" placeholder="如：客服多动作" />
+        </el-form-item>
+        <el-form-item label="静止状态" required>
+          <el-select v-model="form.avatar_id" style="width: 100%" placeholder="启动会话时使用的形象">
+            <el-option
+              v-for="a in avatarsStore.avatars"
+              :key="a.avatar_id"
+              :label="a.name ? `${a.name}（${a.avatar_id}）` : a.avatar_id"
+              :value="a.avatar_id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="切换动作">
+          <div style="width: 100%">
+            <el-row
+              v-for="(row, index) in form.rows"
+              :key="index"
+              :gutter="8"
+              align="middle"
+              style="margin-bottom: 8px"
+            >
+              <el-col :span="11">
+                <el-select v-model="row.avatarid" style="width: 100%" placeholder="形象">
+                  <el-option
+                    v-for="a in optionsFor(row.avatarid)"
+                    :key="a.avatar_id"
+                    :label="a.name ? `${a.name}（${a.avatar_id}）` : a.avatar_id"
+                    :value="a.avatar_id"
+                  />
+                </el-select>
+              </el-col>
+              <el-col :span="10">
+                <el-input v-model="row.desc" placeholder="说明" />
+              </el-col>
+              <el-col :span="3">
+                <el-button text type="danger" @click="form.rows.splice(index, 1)">删除</el-button>
+              </el-col>
+            </el-row>
+            <el-button size="small" @click="form.rows.push({ avatarid: '', desc: '' })">
+              <el-icon><Plus /></el-icon> 添加可切换动作
+            </el-button>
+            <div style="font-size: 12px; color: #909399; margin-top: 6px; line-height: 1.6">
+              会话中可通过切换指令在这些动作之间实时切换。
+            </div>
+          </div>
+        </el-form-item>
+        <el-form-item label="描述">
+          <el-input v-model="form.description" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="formVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="submitForm">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 查看 -->
+    <el-dialog v-model="viewVisible" :title="viewing?.name || '动作编排'" width="560px">
+      <el-descriptions :column="1" border size="small">
+        <el-descriptions-item label="名称">{{ viewing?.name }}</el-descriptions-item>
+        <el-descriptions-item label="主形象">
+          {{ viewing?.avatar_id }}
+          <span v-if="viewing && avatarsStore.nameOf(viewing.avatar_id)" style="color: #909399">
+            （{{ avatarsStore.nameOf(viewing.avatar_id) }}）
+          </span>
+        </el-descriptions-item>
+        <el-descriptions-item label="描述">{{ viewing?.description || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="更新时间">{{ viewing?.updated_at || '-' }}</el-descriptions-item>
+      </el-descriptions>
+
+      <div style="margin: 16px 0 8px; font-size: 13px; color: #606266">实时切换形象</div>
+      <el-table :data="viewing?.multiavatar_config || []" size="small" border>
+        <el-table-column prop="avatarid" label="形象 ID" min-width="140" />
+        <el-table-column label="名称" min-width="120">
+          <template #default="{ row }">{{ avatarsStore.nameOf(row.avatarid) || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="desc" label="说明" min-width="120" />
+      </el-table>
+      <template #footer>
+        <el-button @click="viewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onActivated, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Picture, Plus } from '@element-plus/icons-vue'
+import { useMultiavatarStore } from '@/stores/multiavatar'
+import { useAvatarsStore } from '@/stores/avatars'
+import { useLivestreamStore } from '@/stores/livestream'
+import {
+  createMultiavatar,
+  deleteMultiavatar,
+  updateMultiavatar,
+  avatarThumbnailUrl,
+} from '@/api/admin'
+import type { AdminAvatar, MultiavatarAction, MultiavatarItem } from '@/types'
+
+const router = useRouter()
+const store = useMultiavatarStore()
+const avatarsStore = useAvatarsStore()
+const livestream = useLivestreamStore()
+
+const formVisible = ref(false)
+const saving = ref(false)
+/** null 表示新建 */
+const editingId = ref<number | null>(null)
+const form = reactive({
+  name: '',
+  avatar_id: '',
+  description: '',
+  rows: [] as MultiavatarItem[],
+})
+
+const viewVisible = ref(false)
+const viewing = ref<MultiavatarAction | null>(null)
+
+// 视图被 keep-alive 缓存，用 onActivated 而非 onMounted：
+// 每次切回来都重读 LiveTalking 地址并刷新列表，设置页改地址后无需刷新整页
+onActivated(async () => {
+  await livestream.fetchLtBaseUrl()
+  await Promise.all([reload(), loadAvatars()])
+})
+
+/** force=true 时连缩略图一起重取（形象生成期间 404 的场景） */
+async function reload(force = false) {
+  if (force) thumbVersion.value++
+  try {
+    await store.fetchAll()
+  } catch (err: any) {
+    ElMessage.error(err.message || '加载动作编排失败')
+  }
+}
+
+async function loadAvatars() {
+  try {
+    await avatarsStore.fetchAll()
+  } catch (err: any) {
+    ElMessage.error(err.message || '加载形象列表失败')
+  }
+}
+
+/** 点「刷新」时递增，强制所有缩略图重取 */
+const thumbVersion = ref(0)
+
+/**
+ * 缩略图地址。el-image 只在 src 字符串变化时才重新加载，主形象尚在生成时
+ * 这里会 404 并停在错误态，因此把刷新计数带进查询参数，刷新时能真正重取。
+ */
+function thumbUrl(avatarId: string): string {
+  const base = avatarThumbnailUrl(livestream.ltBaseUrl, avatarId)
+  return `${base}?v=${thumbVersion.value}`
+}
+
+/** 可选形象：排除主形象；已选过的仍在列表里，避免下拉显示为空 */
+function optionsFor(current: string): AdminAvatar[] {
+  return avatarsStore.avatars.filter((a) => a.avatar_id === current || a.avatar_id !== form.avatar_id)
+}
+
+/** 丢弃未选形象的空行 */
+function normalizedRows(): MultiavatarItem[] {
+  return form.rows
+    .filter((r) => r.avatarid)
+    .map((r) => ({ avatarid: r.avatarid, desc: r.desc || '' }))
+}
+
+// ── 新建 / 编辑 ─────────────────────────────────────────────
+
+function openCreate() {
+  editingId.value = null
+  form.name = ''
+  form.avatar_id = ''
+  form.description = ''
+  form.rows = [{ avatarid: '', desc: '' }]
+  formVisible.value = true
+}
+
+function openEdit(action: MultiavatarAction) {
+  editingId.value = action.id
+  form.name = action.name
+  form.avatar_id = action.avatar_id
+  form.description = action.description
+  form.rows = action.multiavatar_config.length
+    ? action.multiavatar_config.map((i) => ({ avatarid: i.avatarid, desc: i.desc || '' }))
+    : [{ avatarid: '', desc: '' }]
+  formVisible.value = true
+}
+
+async function submitForm() {
+  if (!form.name.trim()) return ElMessage.warning('请填写名称')
+  if (!form.avatar_id) return ElMessage.warning('请选择主形象')
+
+  const payload = {
+    name: form.name.trim(),
+    avatar_id: form.avatar_id,
+    multiavatar_config: normalizedRows(),
+    description: form.description,
+  }
+
+  saving.value = true
+  try {
+    if (editingId.value === null) {
+      await createMultiavatar(livestream.ltBaseUrl, payload)
+      ElMessage.success('已创建')
+    } else {
+      await updateMultiavatar(livestream.ltBaseUrl, editingId.value, payload)
+      ElMessage.success('已保存')
+    }
+    formVisible.value = false
+    await store.fetchAll()
+  } catch (err: any) {
+    ElMessage.error(err.message || '保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function openView(action: MultiavatarAction) {
+  viewing.value = action
+  viewVisible.value = true
+}
+
+// ── 删除 / 使用 ─────────────────────────────────────────────
+
+async function handleDelete(action: MultiavatarAction) {
+  try {
+    await ElMessageBox.confirm(`确认删除动作编排「${action.name}」？`, '删除', { type: 'warning' })
+  } catch {
+    return // 用户取消
+  }
+  try {
+    await deleteMultiavatar(livestream.ltBaseUrl, action.id)
+    ElMessage.success('已删除')
+    await store.fetchAll()
+  } catch (err: any) {
+    ElMessage.error(err.message || '删除失败')
+  }
+}
+
+/** 跳转直播控制台，带上主形象与 multiavatar_config 预选 */
+function handleUse(action: MultiavatarAction) {
+  const model = avatarsStore.modelTypeOf(action.avatar_id)
+  router.push({
+    path: '/',
+    query: {
+      avatar: action.avatar_id,
+      ...(model ? { model } : {}),
+      ...(action.multiavatar_config.length
+        ? { multiavatar_config: JSON.stringify(action.multiavatar_config) }
+        : {}),
+    },
+  })
+}
+</script>
+
+<style scoped>
+.action-card__thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background: #f5f7fa;
+}
+
+.action-card__ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  color: #c0c4cc;
+  background: #f5f7fa;
+}
+
+.action-card__body {
+  padding: 12px;
+}
+
+.action-card__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.action-card__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.action-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #909399;
+}
+
+.action-card__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  min-height: 24px;
+}
+
+.action-card__desc {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #606266;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.action-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-top: 1px solid #ebeef5;
+}
+
+.action-card__actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.action-card__actions .el-button--danger {
+  margin-left: auto;
+}
+</style>

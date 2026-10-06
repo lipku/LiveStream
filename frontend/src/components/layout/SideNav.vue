@@ -15,6 +15,14 @@
         <el-icon><Odometer /></el-icon>
         <span>直播控制</span>
       </el-menu-item>
+      <el-menu-item index="/avatars">
+        <el-icon><Avatar /></el-icon>
+        <span>形象管理</span>
+      </el-menu-item>
+      <el-menu-item index="/multiavatar">
+        <el-icon><Switch /></el-icon>
+        <span>动作编排</span>
+      </el-menu-item>
       <el-menu-item index="/persona">
         <el-icon><UserFilled /></el-icon>
         <span>人设配置</span>
@@ -37,5 +45,7 @@
 
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
+import { Avatar, Switch } from '@element-plus/icons-vue'
+
 const route = useRoute()
 </script>

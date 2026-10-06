@@ -9,6 +9,16 @@ const router = createRouter({
       component: () => import('@/views/Dashboard.vue'),
     },
     {
+      path: '/avatars',
+      name: 'Avatars',
+      component: () => import('@/views/AvatarManager.vue'),
+    },
+    {
+      path: '/multiavatar',
+      name: 'Multiavatar',
+      component: () => import('@/views/MultiavatarManager.vue'),
+    },
+    {
       path: '/persona',
       name: 'Persona',
       component: () => import('@/views/PersonaConfig.vue'),

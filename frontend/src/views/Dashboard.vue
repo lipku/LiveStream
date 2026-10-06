@@ -2,6 +2,19 @@
   <div>
     <h1 style="margin: 0 0 20px 0; font-size: 22px">直播控制面板</h1>
 
+    <!-- 形象管理 / 动作编排页「使用」跳转带来的预选 -->
+    <el-alert v-if="preset.avatar" type="info" style="margin-bottom: 16px" @close="clearPreset">
+      <template #title>
+        已预选形象 <code>{{ preset.avatar }}</code>
+        <template v-if="preset.model"> · 模型 {{ preset.model }}</template>
+        <template v-if="presetSwitchable"> · {{ presetSwitchable }} 个可切换形象</template>
+        <span style="color: #909399">
+          （<template v-if="store.useWebrtc">开始直播时生效</template>
+          <template v-else>仅在 WebRTC 输出方式下生效</template>）
+        </span>
+      </template>
+    </el-alert>
+
     <!-- 控制按钮 -->
     <el-card style="margin-bottom: 20px">
       <el-row :gutter="16" align="middle">
@@ -118,7 +131,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onActivated, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useLivestreamStore } from '@/stores/livestream'
 import { useQueueStore } from '@/stores/queue'
@@ -126,13 +140,50 @@ import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
 import AvatarPlayer from '@/components/dashboard/AvatarPlayer.vue'
 import client from '@/api/client'
+import type { OfferParams } from '@/types'
 
+const route = useRoute()
 const store = useLivestreamStore()
 const queueStore = useQueueStore()
 const playerRef = ref<InstanceType<typeof AvatarPlayer>>()
 const roomId = ref('')
 const platform = ref('douyin')
 const connecting = ref(false)
+
+/** 形象管理 / 动作编排页「使用」跳转带来的预选参数，开始直播时随 offer 下发 */
+const preset = ref<OfferParams>({})
+
+watch(
+  () => route.query,
+  (q) => {
+    const avatar = typeof q.avatar === 'string' ? q.avatar : ''
+    preset.value = avatar
+      ? {
+          avatar,
+          model: typeof q.model === 'string' ? q.model : undefined,
+          multiavatar_config:
+            typeof q.multiavatar_config === 'string' ? q.multiavatar_config : undefined,
+        }
+      : {}
+  },
+  { immediate: true }
+)
+
+/** 预选的 multiavatar_config 里可切换形象的个数，仅用于提示 */
+const presetSwitchable = computed(() => {
+  const raw = preset.value.multiavatar_config
+  if (!raw) return 0
+  try {
+    const list = JSON.parse(raw)
+    return Array.isArray(list) ? list.length : 0
+  } catch {
+    return 0
+  }
+})
+
+function clearPreset() {
+  preset.value = {}
+}
 
 const mockType = ref('danmaku')
 const mockSender = ref('测试观众')
@@ -176,7 +227,8 @@ const speaking = computed(() =>
   store.useWebrtc ? playerRef.value?.speaking === true : store.isSpeaking
 )
 
-onMounted(() => {
+// 视图被 keep-alive 缓存，用 onActivated 而非 onMounted，切回来时能拿到设置页刚改的地址
+onActivated(() => {
   store.fetchStatus()
   store.fetchLtBaseUrl()
 })
@@ -189,7 +241,7 @@ async function handleStart() {
     let sessionId = ''
     if (store.useWebrtc) {
       if (!playerRef.value) throw new Error('数字人播放器未就绪')
-      sessionId = await playerRef.value.start(store.ltBaseUrl)
+      sessionId = await playerRef.value.start(store.ltBaseUrl, preset.value)
     }
     await store.startLive(roomId.value, sessionId, platform.value)
     queueStore.startPolling()
