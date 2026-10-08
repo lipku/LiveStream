@@ -507,13 +507,31 @@ async def start_livestream(req: LivestreamStartRequest):
         if _playback_lock.locked():
             return
         async with _playback_lock:
-            # 阻塞等待队列有数据
             while True:
+                # 阻塞等待队列有数据
                 item = await queue.get_next()
-                if item is not None:
-                    break
-                await asyncio.sleep(0.3)
-            await do_send(item)
+                if item is None:
+                    await asyncio.sleep(0.3)
+                    continue
+
+                try:
+                    await do_send(item)
+                except Exception as exc:
+                    # 发送失败绝不能让这个 task 异常退出：没有开口就不会有
+                    # status:end / playback_ended，也就再没有东西触发下一条，
+                    # 整个直播会永久卡在队列上。丢掉这条，继续下一条。
+                    logger.exception(f"发送失败，跳过队列项 {item.id}: {exc}")
+                    await _broadcast_status({
+                        "type": "playback_failed",
+                        "item_id": item.id,
+                        "title": item.metadata.get("title", ""),
+                        "message": str(exc),
+                    })
+                    # LiveTalking 不通时给个间隔，避免瞬间把队列刷空
+                    await asyncio.sleep(0.5)
+                    continue
+
+                return
 
     # 播放结束触发下一条：
     #   webrtc — 前端 datachannel 收到 status:end 后经 /ws 通知 → app.state._try_play_next
@@ -591,7 +609,7 @@ async def start_livestream(req: LivestreamStartRequest):
     app.state._danmaku_count = 0
 
     # 6. 首次触发：手动启动第一次出队播放
-    asyncio.create_task(try_play_next())
+    asyncio.create_task(try_play_next()).add_done_callback(_log_task_exception)
 
     await _broadcast_status({"type": "status_change", "running": True, "room_id": req.room_id})
     logger.info(f"Livestream started: room={req.room_id}, session={session_id}, transport={lt_client.transport}")
@@ -683,7 +701,11 @@ async def interrupt_livestream():
     """打断当前播放"""
     from app.main import app
     if app.state.lt_client:
-        await app.state.lt_client.interrupt()
+        try:
+            await app.state.lt_client.interrupt()
+        except Exception as exc:
+            logger.warning(f"打断失败: {exc}")
+            raise HTTPException(status_code=502, detail=f"打断失败：{exc}")
     return {"code": 0, "msg": "ok"}
 
 
@@ -717,6 +739,19 @@ async def _broadcast_status(data: dict):
     await _broadcast(data)
 
 
+def _log_task_exception(task: asyncio.Task):
+    """兜底记录后台任务异常。
+
+    不挂这个回调的话，任务内未捕获的异常只会变成一句
+    "Task exception was never retrieved"，且要等 GC 时才打出来，很容易漏掉。
+    """
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc:
+        logger.error(f"后台任务异常退出: {exc}", exc_info=exc)
+
+
 async def _broadcast(data: dict):
     """向所有已连接的 WebSocket 客户端发送消息"""
     dead: set[WebSocket] = set()
@@ -747,7 +782,7 @@ async def websocket_endpoint(ws: WebSocket):
                 handler = getattr(app.state, "_try_play_next", None)
                 if handler:
                     logger.info("Playback ended (from frontend datachannel)")
-                    asyncio.create_task(handler())
+                    asyncio.create_task(handler()).add_done_callback(_log_task_exception)
     except WebSocketDisconnect:
         pass
     except Exception as e:

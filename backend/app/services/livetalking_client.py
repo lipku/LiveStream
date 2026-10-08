@@ -30,6 +30,10 @@ from app.utils.logger import logger
 DEFAULT_SESSION_ID = "0"
 
 
+class LiveTalkingError(RuntimeError):
+    """调用 LiveTalking 接口失败：HTTP 非 2xx / 响应不是 JSON / 业务 code != 0"""
+
+
 def use_sse_for(transport: str) -> bool:
     """webrtc 走 datachannel，其余 transport 走 SSE"""
     return (transport or "webrtc") != "webrtc"
@@ -104,6 +108,30 @@ class LiveTalkingClient:
             return None
         avatar = random.choice(self.multiavatar)
         return avatar.get("avatarid") or avatar.get("avatar_id")
+
+    # ── 响应解析 ──────────────────────────────────────────────────
+
+    @staticmethod
+    def _parse(resp: httpx.Response, api: str) -> dict:
+        """解析 LiveTalking 的 JSON 响应。
+
+        服务端出错时返回的可能既不是预期的 JSON 也不是 200：空 body、aiohttp 的
+        错误页、静态目录兜底的 HTML 都有可能。直接 resp.json() 只会抛
+        JSONDecodeError，把真正的状态码和 body 一起吞掉，所以这里统一兜底，
+        把这两样带进异常里。
+        """
+        body = resp.text
+        try:
+            data = resp.json()
+        except ValueError:
+            logger.error(f"LiveTalking {api} 返回非 JSON（HTTP {resp.status_code}）: {body[:200]!r}")
+            raise LiveTalkingError(f"{api} HTTP {resp.status_code}: {body[:200] or '(空响应)'}")
+
+        if resp.status_code >= 400:
+            logger.error(f"LiveTalking {api} HTTP {resp.status_code}: {str(data)[:200]}")
+            raise LiveTalkingError(f"{api} HTTP {resp.status_code}: {str(data)[:200]}")
+
+        return data
 
     # ── 连接 ──────────────────────────────────────────────────────
 
@@ -238,9 +266,10 @@ class LiveTalkingClient:
             payload["avatarid"] = avatarid
 
         resp = await self._http.post(f"{self.base_url}/human", json=payload)
-        data = resp.json()
+        data = self._parse(resp, "/human")
         if data.get("code") != 0:
             logger.warning(f"LiveTalking /human returned error: {data}")
+            raise LiveTalkingError(f"/human: {data.get('msg') or data}")
         return data
 
     async def send_audio(self, audio_path: str, avatarid: Optional[str] = None):
@@ -253,7 +282,7 @@ class LiveTalkingClient:
 
         if not os.path.exists(audio_path):
             logger.error(f"Audio file not found: {audio_path}")
-            return {"code": -1, "msg": "File not found"}
+            raise LiveTalkingError(f"音频文件不存在: {audio_path}")
 
         avatarid = avatarid or self._pick_random_avatar()
         data = {"sessionid": self.session_id}
@@ -266,8 +295,11 @@ class LiveTalkingClient:
                 data=data,
                 files={"file": (os.path.basename(audio_path), f)},
             )
-        data = resp.json()
-        return data
+        result = self._parse(resp, "/humanaudio")
+        if result.get("code") != 0:
+            logger.warning(f"LiveTalking /humanaudio returned error: {result}")
+            raise LiveTalkingError(f"/humanaudio: {result.get('msg') or result}")
+        return result
 
     async def convert_media(self, video_path: str) -> dict:
         """上传视频到 LiveTalking 转换（解压为帧序列+音频），返回 {media_path, ...}"""
@@ -282,10 +314,10 @@ class LiveTalkingClient:
                 f"{self.base_url}/convert_custom_media",
                 files={"file": (os.path.basename(video_path), f)},
             )
-        data = resp.json()
+        data = self._parse(resp, "/convert_custom_media")
         if data.get("code") != 0:
             logger.error(f"convert_custom_media failed: {data}")
-            raise RuntimeError(f"Convert media failed: {data.get('msg', 'unknown')}")
+            raise LiveTalkingError(f"Convert media failed: {data.get('msg', 'unknown')}")
         logger.info(f"Media converted: {data['data']['media_path']}")
         return data["data"]
 
@@ -301,9 +333,10 @@ class LiveTalkingClient:
                 "media_path": media_path,
             },
         )
-        data = resp.json()
+        data = self._parse(resp, "/load_custom_media")
         if data.get("code") != 0:
             logger.warning(f"load_custom_media error: {data}")
+            raise LiveTalkingError(f"/load_custom_media: {data.get('msg') or data}")
         return data
 
     async def interrupt(self):
@@ -314,7 +347,7 @@ class LiveTalkingClient:
             f"{self.base_url}/interrupt_talk",
             json={"sessionid": self.session_id},
         )
-        return resp.json()
+        return self._parse(resp, "/interrupt_talk")
 
     async def is_speaking(self) -> bool:
         """查询数字人是否正在说话（轮询降级方案）"""
@@ -325,7 +358,7 @@ class LiveTalkingClient:
                 f"{self.base_url}/is_speaking",
                 json={"sessionid": self.session_id},
             )
-            data = resp.json()
+            data = self._parse(resp, "/is_speaking")
             return data.get("data", False)
         except Exception:
             return False

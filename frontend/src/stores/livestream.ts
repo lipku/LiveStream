@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { getLivestreamStatus, startLivestream as apiStart, stopLivestream as apiStop, getLivetalkingSessions } from '@/api/livestream'
 import { getSettings } from '@/api/settings'
 import type { LivetalkingSession } from '@/types'
@@ -92,6 +93,12 @@ export const useLivestreamStore = defineStore('livestream', () => {
   // 非 webrtc 模式前端拿不到 datachannel，说话状态由后端 WS 广播驱动
   wsClient.on('playback_started', () => { isSpeaking.value = true })
   wsClient.on('playback_ended', () => { isSpeaking.value = false })
+
+  // 这条内容没送出去、已被后端跳过，得让操作的人看见
+  wsClient.on('playback_failed', (msg) => {
+    const title = msg.title ? `「${msg.title}」` : ''
+    ElMessage.error(`内容发送失败，已跳过${title}：${msg.message || '未知错误'}`)
+  })
 
   return {
     running, roomId, sessionId, danmakuCount, isSpeaking,
