@@ -24,7 +24,12 @@
     </el-card>
 
     <el-card style="margin-bottom: 20px">
-      <template #header><span>LLM 配置</span></template>
+      <template #header>
+        <span>LLM 配置</span>
+        <el-button size="small" style="float: right" :loading="testingLLM" @click="handleTestLLM">
+          测试连接
+        </el-button>
+      </template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
         <el-form-item label="API Key">
           <el-input v-model="form.llm_api_key" type="password" show-password placeholder="sk-..." />
@@ -36,10 +41,23 @@
           <el-input v-model="form.llm_model" placeholder="qwen-plus" />
         </el-form-item>
       </el-form>
+      <el-alert
+        v-if="llmTestResult"
+        :type="llmTestResult.ok ? 'success' : 'error'"
+        :title="llmTestResult.message"
+        :closable="false"
+        show-icon
+      />
+      <div v-else style="color: #999; font-size: 12px">测试使用表单当前填写的内容，无需先保存</div>
     </el-card>
 
     <el-card style="margin-bottom: 20px">
-      <template #header><span>Embedding 配置</span></template>
+      <template #header>
+        <span>Embedding 配置</span>
+        <el-button size="small" style="float: right" :loading="testingEmbedding" @click="handleTestEmbedding">
+          测试连接
+        </el-button>
+      </template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
         <el-form-item label="API Key">
           <el-input v-model="form.embedding_api_key" type="password" show-password placeholder="sk-..." />
@@ -51,6 +69,14 @@
           <el-input v-model="form.embedding_model" placeholder="text-embedding-v4" />
         </el-form-item>
       </el-form>
+      <el-alert
+        v-if="embeddingTestResult"
+        :type="embeddingTestResult.ok ? 'success' : 'error'"
+        :title="embeddingTestResult.message"
+        :closable="false"
+        show-icon
+      />
+      <div v-else style="color: #999; font-size: 12px">测试使用表单当前填写的内容，无需先保存</div>
     </el-card>
 
     <el-card style="margin-bottom: 20px">
@@ -83,12 +109,20 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getSettings, updateSettings, reloadSettings } from '@/api/settings'
+import {
+  getSettings, updateSettings, reloadSettings,
+  testLLM, testEmbedding, type ServiceTestResult,
+} from '@/api/settings'
 import { useLivestreamStore } from '@/stores/livestream'
 
 const livestream = useLivestreamStore()
 const saving = ref(false)
 const reloading = ref(false)
+
+const testingLLM = ref(false)
+const testingEmbedding = ref(false)
+const llmTestResult = ref<ServiceTestResult | null>(null)
+const embeddingTestResult = ref<ServiceTestResult | null>(null)
 
 const form = reactive({
   livetalking_base_url: '',
@@ -142,5 +176,37 @@ async function handleReset() {
     const s = await getSettings()
     Object.assign(form, s)
   } catch { /* ignore */ }
+  llmTestResult.value = null
+  embeddingTestResult.value = null
+}
+
+async function handleTestLLM() {
+  testingLLM.value = true
+  llmTestResult.value = null
+  try {
+    llmTestResult.value = await testLLM({
+      llm_api_key: form.llm_api_key,
+      llm_base_url: form.llm_base_url,
+      llm_model: form.llm_model,
+    })
+  } catch { /* error handled by interceptor */ }
+  finally {
+    testingLLM.value = false
+  }
+}
+
+async function handleTestEmbedding() {
+  testingEmbedding.value = true
+  embeddingTestResult.value = null
+  try {
+    embeddingTestResult.value = await testEmbedding({
+      embedding_api_key: form.embedding_api_key,
+      embedding_base_url: form.embedding_base_url,
+      embedding_model: form.embedding_model,
+    })
+  } catch { /* error handled by interceptor */ }
+  finally {
+    testingEmbedding.value = false
+  }
 }
 </script>

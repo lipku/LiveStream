@@ -29,3 +29,27 @@ export async function updateSettings(payload: Partial<AppSettingsData>): Promise
 export async function reloadSettings(): Promise<void> {
   await client.post('/api/settings/reload')
 }
+
+/** 服务连通性测试结果 */
+export interface ServiceTestResult {
+  ok: boolean
+  message: string
+  latency_ms?: number
+  model?: string
+}
+
+/** 测试 LLM 连通性（用表单当前值，未保存的编辑也会生效） */
+export async function testLLM(
+  payload: Pick<AppSettingsData, 'llm_api_key' | 'llm_base_url' | 'llm_model'>
+): Promise<ServiceTestResult> {
+  const { data } = await client.post('/api/settings/test-llm', payload)
+  return data.data
+}
+
+/** 测试 Embedding 连通性（用表单当前值，未保存的编辑也会生效） */
+export async function testEmbedding(
+  payload: Pick<AppSettingsData, 'embedding_api_key' | 'embedding_base_url' | 'embedding_model'>
+): Promise<ServiceTestResult> {
+  const { data } = await client.post('/api/settings/test-embedding', payload)
+  return data.data
+}

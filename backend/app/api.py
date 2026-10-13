@@ -2,7 +2,7 @@
 #  API Routes — 所有 REST + WebSocket 路由
 ###############################################################################
 
-import os, uuid, json, asyncio
+import os, uuid, json, asyncio, time
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
@@ -152,6 +152,121 @@ async def reload_settings(db: AsyncSession = Depends(get_db)):
 
     logger.info("Settings reloaded")
     return {"code": 0, "msg": "ok"}
+
+
+# 测试请求超时（秒）+ 重试次数。
+# 最坏耗时 ≈ _TEST_TIMEOUT * (1 + _TEST_RETRIES)，需明显小于前端 axios 的 30s 超时，
+# 否则前端只会拿到一个没有信息的超时错误。
+_TEST_TIMEOUT = 10.0
+_TEST_RETRIES = 1
+
+
+def _short_error(e: Exception, limit: int = 300) -> str:
+    """把异常压成一行错误信息，超长截断（SDK 异常常带大段响应体）"""
+    text = " ".join(str(e).split())
+    return text[:limit] + "..." if len(text) > limit else text
+
+
+def _pick(payload: dict, key: str, saved: str) -> str:
+    """取测试用的配置值。
+
+    请求体带了该字段就用它（即使是空字符串，说明用户主动清空了 → 按未配置处理），
+    只有请求体完全没带这个字段时才回落到 DB 中已保存的值。
+    """
+    if payload.get(key) is not None:
+        return str(payload[key]).strip()
+    return (saved or "").strip()
+
+
+@router.post("/api/settings/test-llm", tags=["settings"])
+async def test_llm(data: dict | None = None, db: AsyncSession = Depends(get_db)):
+    """测试 LLM 连通性：用当前表单值（未保存也可）发一次最小对话请求"""
+    s = await _get_settings(db)
+    payload = data or {}
+    api_key = _pick(payload, "llm_api_key", s.llm_api_key)
+    base_url = _pick(payload, "llm_base_url", s.llm_base_url)
+    model = _pick(payload, "llm_model", s.llm_model)
+
+    if not api_key:
+        return {"code": 0, "data": {"ok": False, "message": "未配置 API Key"}}
+    if not model:
+        return {"code": 0, "data": {"ok": False, "message": "未配置 Model"}}
+
+    from openai import AsyncOpenAI
+
+    start = time.perf_counter()
+    client = AsyncOpenAI(api_key=api_key, base_url=base_url or None,
+                         timeout=_TEST_TIMEOUT, max_retries=_TEST_RETRIES)
+    try:
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": "你好，请回复一个字确认收到。"}],
+            max_tokens=16,
+            temperature=0.0,
+        )
+        reply = (resp.choices[0].message.content or "").strip()
+        ms = int((time.perf_counter() - start) * 1000)
+        logger.info(f"LLM test ok: model={model} {ms}ms")
+        return {"code": 0, "data": {
+            "ok": True,
+            "latency_ms": ms,
+            "model": model,
+            "message": f"连接成功（{ms} ms）模型响应：{reply or '（空回复）'}",
+        }}
+    except Exception as e:
+        ms = int((time.perf_counter() - start) * 1000)
+        logger.warning(f"LLM test failed: {e}")
+        return {"code": 0, "data": {
+            "ok": False,
+            "latency_ms": ms,
+            "model": model,
+            "message": f"连接失败（{ms} ms）：{_short_error(e)}",
+        }}
+    finally:
+        await client.close()
+
+
+@router.post("/api/settings/test-embedding", tags=["settings"])
+async def test_embedding(data: dict | None = None, db: AsyncSession = Depends(get_db)):
+    """测试 Embedding 连通性：用当前表单值（未保存也可）请求一次向量"""
+    s = await _get_settings(db)
+    payload = data or {}
+    api_key = _pick(payload, "embedding_api_key", s.embedding_api_key)
+    base_url = _pick(payload, "embedding_base_url", s.embedding_base_url)
+    model = _pick(payload, "embedding_model", s.embedding_model)
+
+    if not api_key:
+        return {"code": 0, "data": {"ok": False, "message": "未配置 API Key"}}
+    if not model:
+        return {"code": 0, "data": {"ok": False, "message": "未配置 Model"}}
+
+    from openai import AsyncOpenAI
+
+    start = time.perf_counter()
+    client = AsyncOpenAI(api_key=api_key, base_url=base_url or None,
+                         timeout=_TEST_TIMEOUT, max_retries=_TEST_RETRIES)
+    try:
+        resp = await client.embeddings.create(model=model, input=["连通性测试"])
+        dim = len(resp.data[0].embedding)
+        ms = int((time.perf_counter() - start) * 1000)
+        logger.info(f"Embedding test ok: model={model} dim={dim} {ms}ms")
+        return {"code": 0, "data": {
+            "ok": True,
+            "latency_ms": ms,
+            "model": model,
+            "message": f"连接成功（{ms} ms），向量维度 {dim}",
+        }}
+    except Exception as e:
+        ms = int((time.perf_counter() - start) * 1000)
+        logger.warning(f"Embedding test failed: {e}")
+        return {"code": 0, "data": {
+            "ok": False,
+            "latency_ms": ms,
+            "model": model,
+            "message": f"连接失败（{ms} ms）：{_short_error(e)}",
+        }}
+    finally:
+        await client.close()
 
 
 # ═══════════════════════════════════════════════════════════════════
