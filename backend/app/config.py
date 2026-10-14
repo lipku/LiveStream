@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     # 开启后，send_text/send_audio 在存在多个角色时随机选择一个 avatar 发送
     multiavatar_random: bool = True
 
-    # ── TTS 预合成 ──
+    # ── TTS 本地服务 ──
     # 合成音频的临时目录（每天一个子文件夹，自动清理 retention_days 天前的）
     tts_temp_dir: str = "data/tts_cache"
     tts_retention_days: int = 5

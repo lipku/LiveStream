@@ -80,7 +80,12 @@
     </el-card>
 
     <el-card style="margin-bottom: 20px">
-      <template #header><span>TTS 本地服务</span></template>
+      <template #header>
+        <span>TTS 本地服务</span>
+        <el-button size="small" style="float: right" :loading="testingTTS" @click="handleTestTTS">
+          测试合成
+        </el-button>
+      </template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
         <el-form-item label="启用 TTS 本地服务">
           <el-switch v-model="form.tts_enabled" />
@@ -90,12 +95,24 @@
           <el-input v-model="form.tts_base_url" placeholder="http://127.0.0.1:8080/v1/audio/speech" />
         </el-form-item>
         <el-form-item label="TTS Model">
-          <el-input v-model="form.tts_model" placeholder="index-tts2.5" />
-        </el-form-item>
-        <el-form-item label="音色">
-          <el-input v-model="form.tts_voice" placeholder="edgetts" />
+          <!-- 无默认值：点「获取」从服务端 /v1/models 拉取第一个 model id -->
+          <el-input v-model="form.tts_model" placeholder="点击右侧「获取」从服务拉取">
+            <template #append>
+              <el-button :loading="fetchingModels" @click="handleFetchModels">获取</el-button>
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
+      <el-alert
+        v-if="ttsTestResult"
+        :type="ttsTestResult.ok ? 'success' : 'error'"
+        :title="ttsTestResult.message"
+        :closable="false"
+        show-icon
+      />
+      <div v-else style="color: #999; font-size: 12px">
+        测试使用表单当前填写的内容（音色固定用 edgetts），无需先保存。直播使用的音色在「直播控制」页选择
+      </div>
     </el-card>
 
     <el-row>
@@ -111,7 +128,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   getSettings, updateSettings, reloadSettings,
-  testLLM, testEmbedding, type ServiceTestResult,
+  testLLM, testEmbedding, listTtsModels, testTts, type ServiceTestResult,
 } from '@/api/settings'
 import { useLivestreamStore } from '@/stores/livestream'
 
@@ -121,8 +138,11 @@ const reloading = ref(false)
 
 const testingLLM = ref(false)
 const testingEmbedding = ref(false)
+const testingTTS = ref(false)
+const fetchingModels = ref(false)
 const llmTestResult = ref<ServiceTestResult | null>(null)
 const embeddingTestResult = ref<ServiceTestResult | null>(null)
+const ttsTestResult = ref<ServiceTestResult | null>(null)
 
 const form = reactive({
   livetalking_base_url: '',
@@ -136,13 +156,20 @@ const form = reactive({
   tts_enabled: false,
   tts_base_url: '',
   tts_model: '',
-  tts_voice: '',
+  // tts_voice_id 不在这里：它由「直播控制」页的音色选择维护，
+  // 放进表单会被「保存配置」用页面加载时的旧值覆盖。
 })
+
+/** 读取配置填入表单；tts_voice_id 由「直播控制」页维护，不属于本页表单 */
+async function loadForm() {
+  const s = await getSettings()
+  Object.assign(form, s)
+  delete (form as Record<string, unknown>).tts_voice_id
+}
 
 onMounted(async () => {
   try {
-    const s = await getSettings()
-    Object.assign(form, s)
+    await loadForm()
   } catch { /* ignore */ }
 })
 
@@ -173,11 +200,11 @@ async function handleReload() {
 
 async function handleReset() {
   try {
-    const s = await getSettings()
-    Object.assign(form, s)
+    await loadForm()
   } catch { /* ignore */ }
   llmTestResult.value = null
   embeddingTestResult.value = null
+  ttsTestResult.value = null
 }
 
 async function handleTestLLM() {
@@ -207,6 +234,35 @@ async function handleTestEmbedding() {
   } catch { /* error handled by interceptor */ }
   finally {
     testingEmbedding.value = false
+  }
+}
+
+/** 「获取」：从 /v1/models 取第一个 model id 填入表单 */
+async function handleFetchModels() {
+  fetchingModels.value = true
+  ttsTestResult.value = null
+  try {
+    const res = await listTtsModels({ tts_base_url: form.tts_base_url })
+    if (res.model) form.tts_model = res.model
+    ttsTestResult.value = res
+  } catch { /* error handled by interceptor */ }
+  finally {
+    fetchingModels.value = false
+  }
+}
+
+/** 测试合成：固定用 edgetts 音色请求一次 /v1/audio/speech */
+async function handleTestTTS() {
+  testingTTS.value = true
+  ttsTestResult.value = null
+  try {
+    ttsTestResult.value = await testTts({
+      tts_base_url: form.tts_base_url,
+      tts_model: form.tts_model,
+    })
+  } catch { /* error handled by interceptor */ }
+  finally {
+    testingTTS.value = false
   }
 }
 </script>

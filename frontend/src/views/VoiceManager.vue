@@ -73,16 +73,19 @@
             placeholder="音频样本对应的文字内容，用于音色克隆"
           />
         </el-form-item>
-        <!-- 音频只在新增时上传，之后不再替换 -->
+        <!-- 音频只在新增时上传，之后不再替换；仅支持 wav -->
         <el-form-item v-if="editingId === null" label="音频" required>
           <el-upload
             :before-upload="handleFileSelect"
             :show-file-list="!!selectedFile"
             :file-list="mediaFileList"
-            accept="audio/*"
+            accept=".wav,audio/wav,audio/x-wav"
           >
             <el-button type="primary" plain>选择音频文件</el-button>
           </el-upload>
+          <div style="color: #909399; font-size: 12px; line-height: 1.6">
+            仅支持 wav 格式（音色克隆的参考音频）
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -124,6 +127,11 @@ const mediaFileList = computed(() => {
 })
 
 function handleFileSelect(file: UploadFile) {
+  // accept 属性只是过滤选择框，用户仍可强选其它格式，这里再拦一次
+  if (!file.name.toLowerCase().endsWith('.wav')) {
+    ElMessage.warning('只支持 wav 格式的音频文件')
+    return false
+  }
   selectedFile.value = file as unknown as File
   return false
 }

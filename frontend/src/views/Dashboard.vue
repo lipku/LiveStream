@@ -29,13 +29,28 @@
           </el-select>
         </el-col>
         <!-- 房间号（B 站需要）；TikTok 需要用户名 unique_id -->
-        <el-col v-if="platform === 'bilibili' || platform === 'tiktok'" :span="4">
+        <el-col v-if="needRoomId" :span="4">
           <el-input
             v-model="roomId"
             :placeholder="platform === 'tiktok' ? 'TikTok 用户名' : '房间号'"
             size="default"
             :disabled="store.running"
           />
+        </el-col>
+        <!-- 音色（启用 TTS 本地服务时才显示；合成时用选中的音色） -->
+        <el-col v-if="ttsEnabled" :span="4">
+          <el-select
+            v-model="voiceChoice"
+            placeholder="选择音色"
+            size="default"
+            style="width: 100%"
+            :loading="voicesStore.loading"
+            :disabled="savingVoice"
+            @change="handleVoiceChange"
+          >
+            <el-option label="服务端默认音色" value="default" />
+            <el-option v-for="v in voicesStore.voices" :key="v.id" :label="v.name" :value="v.id" />
+          </el-select>
         </el-col>
         <!-- 控制按钮 -->
         <el-col :span="5">
@@ -52,7 +67,7 @@
             <el-icon><VideoPause /></el-icon> 停止直播
           </el-button>
         </el-col>
-        <el-col :span="11">
+        <el-col :span="hintSpan">
           <span style="color: #909399; font-size: 13px">
             <template v-if="store.useWebrtc">
               数字人视频由本机直连 LiveTalking（{{ store.ltBaseUrl }}）建立 WebRTC 连接
@@ -136,6 +151,8 @@ import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useLivestreamStore } from '@/stores/livestream'
 import { useQueueStore } from '@/stores/queue'
+import { useVoicesStore } from '@/stores/voices'
+import { getSettings, setTtsVoice } from '@/api/settings'
 import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
 import AvatarPlayer from '@/components/dashboard/AvatarPlayer.vue'
@@ -145,10 +162,61 @@ import type { OfferParams } from '@/types'
 const route = useRoute()
 const store = useLivestreamStore()
 const queueStore = useQueueStore()
+const voicesStore = useVoicesStore()
 const playerRef = ref<InstanceType<typeof AvatarPlayer>>()
 const roomId = ref('')
 const platform = ref('douyin')
 const connecting = ref(false)
+
+/** B 站 / TikTok 多一个房间号（用户名）输入框，控件和提示列宽都受它影响 */
+const needRoomId = computed(() => platform.value === 'bilibili' || platform.value === 'tiktok')
+
+// ── TTS 音色选择 ──
+// 是否启用 TTS 本地服务从系统配置读取；启用时在「开始直播」前多一个音色下拉框
+const ttsEnabled = ref(false)
+/** 选中的音色 id；null 表示用服务端默认音色 */
+const selectedVoiceId = ref<number | null>(null)
+/** 下拉框的值：'default' 或音色 id（用字符串哨兵，避免 el-select 把 null 当成未选择） */
+const voiceChoice = ref<number | 'default'>('default')
+const savingVoice = ref(false)
+
+/** 提示文案列宽：24 减去平台(4)、房间号(4)、音色(4)、按钮(5) 占掉的列 */
+const hintSpan = computed(
+  () => 15 - (needRoomId.value ? 4 : 0) - (ttsEnabled.value ? 4 : 0)
+)
+
+async function loadTtsConfig() {
+  try {
+    const s = await getSettings()
+    ttsEnabled.value = s.tts_enabled
+    selectedVoiceId.value = s.tts_voice_id ?? null
+    voiceChoice.value = selectedVoiceId.value ?? 'default'
+  } catch {
+    // error handled by interceptor
+  }
+  if (ttsEnabled.value) {
+    try {
+      await voicesStore.fetchAll()
+    } catch {
+      // 音色列表拉取失败不影响直播控制
+    }
+  }
+}
+
+async function handleVoiceChange(val: number | 'default') {
+  const id = val === 'default' ? null : Number(val)
+  savingVoice.value = true
+  try {
+    await setTtsVoice(id)
+    selectedVoiceId.value = id
+    ElMessage.success(id === null ? '已改用服务端默认音色' : '已切换音色，后续合成使用该音色')
+  } catch {
+    // 保存失败：回到服务端的真实值，避免界面与实际不一致
+    await loadTtsConfig()
+  } finally {
+    savingVoice.value = false
+  }
+}
 
 /** 形象管理 / 动作编排页「使用」跳转带来的预选参数，开始直播时随 offer 下发 */
 const preset = ref<OfferParams>({})
@@ -212,10 +280,7 @@ async function quickMock(type: string, sender: string, content: string) {
   await sendMock()
 }
 
-const canStart = computed(() => {
-  if ((platform.value === 'bilibili' || platform.value === 'tiktok') && !roomId.value) return false
-  return true
-})
+const canStart = computed(() => !needRoomId.value || !!roomId.value)
 
 /** 非 webrtc 模式下画面的去向，仅用于提示文案 */
 const transportTarget = computed(() =>
@@ -231,6 +296,7 @@ const speaking = computed(() =>
 onActivated(() => {
   store.fetchStatus()
   store.fetchLtBaseUrl()
+  loadTtsConfig()
 })
 
 async function handleStart() {

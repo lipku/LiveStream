@@ -3,6 +3,8 @@
 ###############################################################################
 
 import os, uuid, json, asyncio, time
+
+import httpx
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
@@ -143,7 +145,7 @@ async def reload_settings(db: AsyncSession = Depends(get_db)):
         enabled=s.tts_enabled,
         base_url=s.tts_base_url,
         model=s.tts_model,
-        voice=s.tts_voice,
+        voice_id=s.tts_voice_id,
         temp_dir=_settings.tts_temp_dir,
         retention_days=_settings.tts_retention_days,
     )
@@ -268,6 +270,164 @@ async def test_embedding(data: dict | None = None, db: AsyncSession = Depends(ge
         }}
     finally:
         await client.close()
+
+
+# ── TTS 本地服务（OpenAI 兼容 /v1/audio/speech）─────────────────────
+
+# 合成测试的超时：首次请求服务端可能要加载模型，比 LLM 测试宽松一些，
+# 但仍需小于前端 axios 的 30s 超时。
+_TTS_TEST_TIMEOUT = 20.0
+
+
+def _tts_models_url(base_url: str) -> str:
+    """由 /v1/audio/speech 形式的接口地址推出同服务的 /v1/models 地址"""
+    url = (base_url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if url.endswith("/audio/speech"):
+        url = url[: -len("/audio/speech")]
+    if url.endswith("/v1"):
+        return url + "/models"
+    idx = url.find("/v1/")
+    if idx >= 0:
+        return url[:idx] + "/v1/models"
+    # 地址里没有 /v1，按 OpenAI 兼容约定补上
+    return url + "/v1/models"
+
+
+@router.post("/api/settings/list-tts-models", tags=["settings"])
+async def list_tts_models(data: dict | None = None, db: AsyncSession = Depends(get_db)):
+    """「获取」按钮：调用 TTS 服务的 /v1/models，取返回的第一个 model id"""
+    s = await _get_settings(db)
+    base_url = _pick(data or {}, "tts_base_url", s.tts_base_url)
+    url = _tts_models_url(base_url)
+    if not url:
+        return {"code": 0, "data": {"ok": False, "message": "未配置接口地址"}}
+
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=_TTS_TEST_TIMEOUT) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            body = resp.json()
+    except Exception as e:
+        ms = int((time.perf_counter() - start) * 1000)
+        logger.warning(f"TTS list models failed: {e}")
+        return {"code": 0, "data": {
+            "ok": False,
+            "message": f"获取失败（{ms} ms，{url}）：{_short_error(e)}",
+        }}
+
+    # OpenAI 风格为 {"object": "list", "data": [{"id": ...}, ...]}，也兼容裸数组
+    items = body.get("data") if isinstance(body, dict) else body
+    if not isinstance(items, list):
+        items = []
+
+    first = ""
+    for it in items:
+        if isinstance(it, dict) and it.get("id"):
+            first = str(it["id"]).strip()
+        elif isinstance(it, str) and it.strip():
+            first = it.strip()
+        if first:
+            break
+
+    ms = int((time.perf_counter() - start) * 1000)
+    if not first:
+        logger.warning(f"TTS list models empty: {url} -> {body}")
+        return {"code": 0, "data": {
+            "ok": False,
+            "message": f"接口未返回任何 model（{ms} ms，{url}）",
+        }}
+
+    logger.info(f"TTS list models ok: {first} ({len(items)} 个，{ms} ms)")
+    return {"code": 0, "data": {
+        "ok": True,
+        "model": first,
+        "count": len(items),
+        "message": f"获取成功（{ms} ms），共 {len(items)} 个 model，已填入 {first}",
+    }}
+
+
+@router.post("/api/settings/test-tts", tags=["settings"])
+async def test_tts(data: dict | None = None, db: AsyncSession = Depends(get_db)):
+    """测试语音合成：用 edgetts 音色向 /v1/audio/speech 请求一段最短的音频"""
+    s = await _get_settings(db)
+    payload = data or {}
+    base_url = _pick(payload, "tts_base_url", s.tts_base_url)
+    model = _pick(payload, "tts_model", s.tts_model)
+
+    if not base_url:
+        return {"code": 0, "data": {"ok": False, "message": "未配置接口地址"}}
+    if not model:
+        return {"code": 0, "data": {"ok": False, "message": "未配置 TTS Model，请先点「获取」"}}
+
+    # 测试固定用 edgetts 音色，与当前选中的音色无关（不传 voice_ref）
+    body = {"model": model, "input": "你好，这是一次语音合成测试。"} #, "voice": "edgetts"
+
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=_TTS_TEST_TIMEOUT) as client:
+            resp = await client.post(base_url, json=body)
+            resp.raise_for_status()
+            audio = resp.content
+    except Exception as e:
+        ms = int((time.perf_counter() - start) * 1000)
+        logger.warning(f"TTS test failed: {e}")
+        return {"code": 0, "data": {
+            "ok": False,
+            "latency_ms": ms,
+            "model": model,
+            "message": f"合成失败（{ms} ms）：{_short_error(e)}",
+        }}
+
+    ms = int((time.perf_counter() - start) * 1000)
+    if not audio:
+        logger.warning("TTS test returned empty audio")
+        return {"code": 0, "data": {
+            "ok": False,
+            "latency_ms": ms,
+            "model": model,
+            "message": f"接口返回了空音频（{ms} ms）",
+        }}
+
+    logger.info(f"TTS test ok: model={model} voice=edgetts {len(audio)} bytes {ms}ms")
+    return {"code": 0, "data": {
+        "ok": True,
+        "latency_ms": ms,
+        "model": model,
+        "message": f"合成成功（{ms} ms），返回 {len(audio)} 字节音频",
+    }}
+
+
+@router.put("/api/settings/tts-voice", tags=["settings"])
+async def set_tts_voice(data: dict, db: AsyncSession = Depends(get_db)):
+    """设置直播使用的音色（voice 表 id）；传 null 表示用服务端默认音色。
+
+    单独一个接口而不并入 PUT /api/settings：它由直播界面维护，
+    并入后会被「保存配置」的旧表单值覆盖。
+    """
+    s = await _get_settings(db)
+    voice_id = data.get("voice_id")
+    if voice_id is not None:
+        try:
+            voice_id = int(voice_id)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="voice_id 必须是整数或 null")
+        exists = (await db.execute(select(Voice.id).where(Voice.id == voice_id))).scalar_one_or_none()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="音色不存在")
+
+    s.tts_voice_id = voice_id
+    await db.commit()
+
+    # 立即对正在运行的 TTS 服务生效，无需重启
+    from app.main import app
+    if getattr(app.state, "tts_service", None):
+        app.state.tts_service.voice_id = voice_id
+
+    logger.info(f"TTS voice updated: {voice_id}")
+    return {"code": 0, "data": {"voice_id": voice_id}}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -432,14 +592,17 @@ async def create_voice(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """新增音色：音频文件随创建一并上传，之后不再单独上传。"""
+    """新增音色：音频文件随创建一并上传，之后不再单独上传。仅支持 wav。"""
     name = name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="音色名称不能为空")
 
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext != ".wav":
+        raise HTTPException(status_code=422, detail="只支持 wav 格式的音频文件")
+
     content = await file.read()
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    ext = os.path.splitext(file.filename or "voice.wav")[1]
     local_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}{ext}")
     with open(local_path, "wb") as f:
         f.write(content)

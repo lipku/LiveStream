@@ -109,14 +109,14 @@ async def lifespan(app: FastAPI):
     )
     logger.info(f"LiveTalking client initialized: {s.livetalking_base_url} (transport={s.livetalking_transport})")
 
-    # 3.5 初始化 TTS 预合成服务
+    # 3.5 初始化 TTS 本地服务（OpenAI 兼容 /v1/audio/speech）
     from app.services.tts_service import TTSService
 
     app.state.tts_service = TTSService(
         enabled=s.tts_enabled,
         base_url=s.tts_base_url,
         model=s.tts_model,
-        voice=s.tts_voice,
+        voice_id=s.tts_voice_id,
         temp_dir=settings.tts_temp_dir,
         retention_days=settings.tts_retention_days,
     )

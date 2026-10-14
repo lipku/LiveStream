@@ -36,7 +36,7 @@ class PlayQueue:
         self._low = collections.deque()
         self._lock = asyncio.Lock()
         self._script_manager = script_manager
-        self._tts = tts  # TTSService（可选，用于 text 预合成为音频）
+        self._tts = tts  # TTSService（可选，用于把 text 合成为音频）
         self._auto_fill_task: Optional[asyncio.Task] = None
         self._min_size = 2
         self._fill_interval = 3.0
@@ -77,7 +77,7 @@ class PlayQueue:
         await self._notify_change()
 
     async def _maybe_tts(self, item: QueueItem):
-        """若开启 TTS 预合成且 item 为 text，则调用 TTS 接口转为音频路径。
+        """若启用 TTS 本地服务且 item 为 text，则调用 TTS 接口转为音频路径。
 
         在加锁前执行，避免阻塞队列其它操作；失败则保持原 text 项不变。
         """

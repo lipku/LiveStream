@@ -116,12 +116,14 @@ class AppSettings(Base):
     embedding_base_url: Mapped[str] = mapped_column(String(300), default="https://dashscope.aliyuncs.com/compatible-mode/v1")
     embedding_model: Mapped[str] = mapped_column(String(100), default="text-embedding-v4")
 
-    # ── TTS 预合成 ──
+    # ── TTS 本地服务 ──
     # 开启后，text 类型的队列项在入队时先调用 OpenAI 兼容接口合成为音频
     tts_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     tts_base_url: Mapped[str] = mapped_column(String(300), default="http://127.0.0.1:8080/v1/audio/speech")
-    tts_model: Mapped[str] = mapped_column(String(100), default="indextts2")
-    tts_voice: Mapped[str] = mapped_column(String(100), default="edge")
+    # 无默认值：由「获取」按钮从服务端 /v1/models 拉取
+    tts_model: Mapped[str] = mapped_column(String(100), default="")
+    # 选中音色的 id（voice 表）：合成时以其音频作为克隆参考；为空则用服务端默认音色
+    tts_voice_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     def to_dict(self) -> dict:
         return {c.name: getattr(self, c.name) for c in self.__table__.columns
@@ -140,8 +142,9 @@ class AppSettings(Base):
             "embedding_model": "text-embedding-v4",
             "tts_enabled": False,
             "tts_base_url": "http://127.0.0.1:8080/v1/audio/speech",
-            "tts_model": "index-tts2.5",
-            "tts_voice": "edgetts",
+            "tts_model": "",
+            # tts_voice_id 不在此列：它由直播界面的音色选择单独维护，
+            # 放进来会被「保存配置」用旧值覆盖。
         }
 
 
