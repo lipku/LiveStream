@@ -11,10 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.database import get_db
-from app.models import Persona, Script, KnowledgeDocument
+from app.models import Persona, Script, KnowledgeDocument, Voice
 from app.schemas import (
     PersonaUpdate, PersonaResponse,
     ScriptCreate, ScriptUpdate, ScriptResponse,
+    VoiceUpdate, VoiceResponse,
     KnowledgeCreate, KnowledgeResponse,
     LivestreamStartRequest, LivestreamStatusResponse,
 )
@@ -407,6 +408,98 @@ async def get_script_file(script_id: int, db: AsyncSession = Depends(get_db)):
     upload_root = os.path.abspath(UPLOAD_DIR)
     if not path.startswith(upload_root + os.sep):
         raise HTTPException(status_code=403, detail="该话术的文件不在本机上传目录内")
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="音频文件不存在")
+
+    return FileResponse(path)
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  Voices（音色样本）
+# ═══════════════════════════════════════════════════════════════════
+
+@router.get("/api/voices", response_model=list[VoiceResponse], tags=["voices"])
+async def list_voices(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Voice).order_by(Voice.created_at.desc()))
+    return [VoiceResponse(**v.to_dict()) for v in result.scalars().all()]
+
+
+@router.post("/api/voices", response_model=VoiceResponse, tags=["voices"])
+async def create_voice(
+    name: str = Form(...),
+    description: str = Form(default=""),
+    ref_text: str = Form(default=""),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """新增音色：音频文件随创建一并上传，之后不再单独上传。"""
+    name = name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="音色名称不能为空")
+
+    content = await file.read()
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    ext = os.path.splitext(file.filename or "voice.wav")[1]
+    local_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}{ext}")
+    with open(local_path, "wb") as f:
+        f.write(content)
+
+    voice = Voice(name=name, description=description, ref_text=ref_text, file_path=local_path)
+    db.add(voice)
+    await db.commit()
+    await db.refresh(voice)
+    logger.info(f"Voice created: {voice.name}")
+    return VoiceResponse(**voice.to_dict())
+
+
+@router.put("/api/voices/{voice_id}", response_model=VoiceResponse, tags=["voices"])
+async def update_voice(voice_id: int, data: VoiceUpdate, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Voice).where(Voice.id == voice_id))
+    voice = result.scalar_one_or_none()
+    if voice is None:
+        raise HTTPException(status_code=404, detail="音色不存在")
+    if data.name is not None:
+        voice.name = data.name
+    if data.description is not None:
+        voice.description = data.description
+    if data.ref_text is not None:
+        voice.ref_text = data.ref_text
+    await db.commit()
+    await db.refresh(voice)
+    return VoiceResponse(**voice.to_dict())
+
+
+@router.delete("/api/voices/{voice_id}", tags=["voices"])
+async def delete_voice(voice_id: int, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Voice).where(Voice.id == voice_id))
+    voice = result.scalar_one_or_none()
+    if voice is None:
+        raise HTTPException(status_code=404, detail="音色不存在")
+    # 删除关联音频文件
+    if voice.file_path and os.path.isfile(voice.file_path):
+        try:
+            os.remove(voice.file_path)
+        except Exception as e:
+            logger.warning(f"Failed to delete voice file: {e}")
+    await db.delete(voice)
+    await db.commit()
+    return {"code": 0, "msg": "ok"}
+
+
+@router.get("/api/voices/{voice_id}/file", tags=["voices"])
+async def get_voice_file(voice_id: int, db: AsyncSession = Depends(get_db)):
+    """返回音色音频文件，供前端试听（浏览器 audio 直接引用）"""
+    result = await db.execute(select(Voice).where(Voice.id == voice_id))
+    voice = result.scalar_one_or_none()
+    if voice is None:
+        raise HTTPException(status_code=404, detail="音色不存在")
+    if not voice.file_path:
+        raise HTTPException(status_code=404, detail="该音色还没有音频文件")
+
+    path = os.path.abspath(voice.file_path)
+    upload_root = os.path.abspath(UPLOAD_DIR)
+    if not path.startswith(upload_root + os.sep):
+        raise HTTPException(status_code=403, detail="该音色的文件不在本机上传目录内")
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="音频文件不存在")
 

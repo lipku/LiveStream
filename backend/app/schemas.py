@@ -55,6 +55,24 @@ class ScriptResponse(BaseModel):
     updated_at: str | None = None
 
 
+# ── Voice ─────────────────────────────────────────────────────────
+
+class VoiceUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = None
+    ref_text: str | None = None
+
+
+class VoiceResponse(BaseModel):
+    id: int
+    name: str
+    description: str
+    ref_text: str
+    file_path: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
 # ── Knowledge ─────────────────────────────────────────────────────
 
 class KnowledgeCreate(BaseModel):

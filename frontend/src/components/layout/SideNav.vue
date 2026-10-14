@@ -31,6 +31,10 @@
         <el-icon><Document /></el-icon>
         <span>话术管理</span>
       </el-menu-item>
+      <el-menu-item index="/voices">
+        <el-icon><Microphone /></el-icon>
+        <span>音色管理</span>
+      </el-menu-item>
       <el-menu-item index="/knowledge">
         <el-icon><Collection /></el-icon>
         <span>知识库</span>
@@ -45,7 +49,7 @@
 
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
-import { Avatar, Switch } from '@element-plus/icons-vue'
+import { Avatar, Switch, Microphone } from '@element-plus/icons-vue'
 
 const route = useRoute()
 </script>

@@ -145,6 +145,34 @@ class AppSettings(Base):
         }
 
 
+# ── Voice（音色样本）─────────────────────────────────────────────
+
+class Voice(Base):
+    __tablename__ = "voice"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    # 参考文本：音频样本对应的文字内容（音色克隆用）
+    ref_text: Mapped[str] = mapped_column(Text, default="")
+    file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "ref_text": self.ref_text,
+            "file_path": self.file_path,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
 # ── KnowledgeDocument（知识库文档）────────────────────────────────
 
 class KnowledgeDocument(Base):

@@ -24,6 +24,18 @@ export interface Script {
   updated_at: string | null
 }
 
+// ── Voice（音色样本）──
+export interface Voice {
+  id: number
+  name: string
+  description: string
+  /** 参考文本：音频样本对应的文字内容 */
+  ref_text: string
+  file_path: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
 // ── Knowledge ──
 export interface KnowledgeDoc {
   id: number

@@ -29,6 +29,11 @@ const router = createRouter({
       component: () => import('@/views/ScriptManager.vue'),
     },
     {
+      path: '/voices',
+      name: 'Voices',
+      component: () => import('@/views/VoiceManager.vue'),
+    },
+    {
       path: '/knowledge',
       name: 'Knowledge',
       component: () => import('@/views/KnowledgeBase.vue'),

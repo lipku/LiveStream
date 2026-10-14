@@ -80,9 +80,9 @@
     </el-card>
 
     <el-card style="margin-bottom: 20px">
-      <template #header><span>TTS 预合成</span></template>
+      <template #header><span>TTS 本地服务</span></template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
-        <el-form-item label="启用 TTS 预合成">
+        <el-form-item label="启用 TTS 本地服务">
           <el-switch v-model="form.tts_enabled" />
           <span style="margin-left: 12px; color: #999; font-size: 12px">开启后，文本会先合成为音频再进入播放队列</span>
         </el-form-item>
