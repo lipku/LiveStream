@@ -6,13 +6,5 @@
 import AppLayout from '@/components/layout/AppLayout.vue'
 </script>
 
-<style>
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-}
-#app {
-  height: 100vh;
-}
-</style>
+<!-- 字体、页面底色、#app 高度统一由 src/styles/theme.css 提供 -->
+

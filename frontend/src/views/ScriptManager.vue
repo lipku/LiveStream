@@ -1,74 +1,131 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">话术管理</h1>
-    <el-card style="margin-bottom: 20px">
-      <template #header><span><el-icon><Plus /></el-icon> 添加话术</span></template>
-      <ScriptForm @created="onCreated" />
-    </el-card>
-    <el-card>
-      <template #header>
-        <span><el-icon><Document /></el-icon> 话术列表</span>
-        <el-button size="small" style="float: right" @click="store.fetchAll()" :loading="store.loading">
-          刷新
+    <PageTitle
+      eyebrow="LIVE CONTENT"
+      title="话术管理"
+      description="管理直播话术、音频与视频素材，直播时按队列自动补位播放。"
+    >
+      <template #actions>
+        <el-button type="primary" @click="createVisible = true">
+          <el-icon><Plus /></el-icon> 新建话术
         </el-button>
       </template>
-      <el-table :data="store.scripts" stripe v-loading="store.loading" style="width: 100%">
-        <el-table-column prop="id" label="ID" width="60" />
-        <el-table-column prop="title" label="标题" min-width="150" />
-        <el-table-column label="类型" width="80">
-          <template #default="{ row }">
-            <el-tag :type="row.type === 'audio' ? 'warning' : row.type === 'video' ? 'danger' : ''" size="small">
-              {{ typeLabel(row.type) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="内容预览" min-width="200">
-          <template #default="{ row }">
-            <span style="font-size: 13px; color: #666">{{ row.content?.slice(0, 80) || row.file_path || '-' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="播放次数" width="80" prop="play_count" />
-        <el-table-column label="状态" width="80">
-          <template #default="{ row }">
-            <el-switch
-              :model-value="row.enabled"
-              @change="handleToggle(row)"
-              size="small"
-            />
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120">
-          <template #default="{ row }">
-            <el-button size="small" type="danger" @click="handleDelete(row.id)" text>删除</el-button>
+    </PageTitle>
+
+    <div class="script-layout">
+      <!-- ── 左栏：话术库 ── -->
+      <section class="panel script-library">
+        <div class="panel-heading">
+          <div>
+            <h2>我的话术</h2>
+            <p>共 {{ store.scripts.length }} 条</p>
+          </div>
+          <el-button size="small" :loading="store.loading" @click="store.fetchAll()">刷新</el-button>
+        </div>
+
+        <div v-loading="store.loading" class="library-body">
+          <el-empty
+            v-if="!store.loading && !store.scripts.length"
+            description="还没有话术，点击右上角新建"
+            :image-size="70"
+          />
+          <button
+            v-for="s in store.scripts"
+            :key="s.id"
+            class="script-row"
+            :class="{ selected: s.id === selectedId, disabled: !s.enabled }"
+            @click="selectedId = s.id"
+          >
+            <span class="script-type" :class="`script-type--${s.type}`">{{ typeLabel(s.type) }}</span>
+            <span class="script-main">
+              <b>{{ s.title }}</b>
+              <small>{{ s.content?.slice(0, 40) || s.file_path || '（无内容）' }}</small>
+            </span>
+            <span class="script-plays">{{ s.play_count }} 次</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ── 右栏：详情 ── -->
+      <section class="panel script-detail">
+        <el-empty
+          v-if="!selected"
+          description="从左侧选择一条话术查看详情"
+          :image-size="80"
+        />
+        <template v-else>
+          <div class="panel-heading">
+            <div>
+              <h2>{{ selected.title }}</h2>
+              <p>{{ typeLabel(selected.type) }} · 已播放 {{ selected.play_count }} 次</p>
+            </div>
+            <div class="detail-actions">
+              <span class="detail-toggle-label">
+                {{ selected.enabled ? '已启用' : '已停用' }}
+              </span>
+              <el-switch
+                :model-value="selected.enabled"
+                size="small"
+                @change="handleToggle(selected)"
+              />
+            </div>
+          </div>
+
+          <div class="detail-tags">
+            <span class="script-type" :class="`script-type--${selected.type}`">
+              {{ typeLabel(selected.type) }}
+            </span>
+            <span v-for="t in selected.tags" :key="t" class="detail-tag">{{ t }}</span>
+          </div>
+
+          <div class="detail-body">
+            <p v-if="selected.content" class="detail-text">{{ selected.content }}</p>
 
             <!-- 音频话术：试听（文件由后端 /api/scripts/{id}/file 提供） -->
-            <el-button
-              v-if="row.type === 'audio'"
-              size="small"
-              type="primary"
-              text
-              :disabled="!row.file_path"
-              @click="handlePlay(row)"
-            >
-              {{ playingId === row.id ? '停止' : '播放' }}
-            </el-button>
+            <div v-if="selected.type === 'audio'" class="detail-media">
+              <el-button
+                :type="playingId === selected.id ? 'warning' : 'primary'"
+                :disabled="!selected.file_path"
+                @click="handlePlay(selected)"
+              >
+                <el-icon><component :is="playingId === selected.id ? 'VideoPause' : 'VideoPlay'" /></el-icon>
+                {{ playingId === selected.id ? '停止试听' : '试听音频' }}
+              </el-button>
+              <span v-if="!selected.file_path" class="detail-hint">尚未上传音频文件</span>
+            </div>
 
             <!-- 视频话术与尚未上传文件的文字话术：维持上传 -->
-            <el-upload
-              v-else-if="row.type === 'video' || !row.content"
-              :show-file-list="false"
-              :before-upload="(f: UploadFile) => handleUpload(row.id, f)"
-              :accept="row.type === 'video' ? 'video/*' : 'audio/*'"
-              style="display: inline-block; margin-left: 4px"
+            <div
+              v-if="selected.type === 'video' || (selected.type === 'text' && !selected.content)"
+              class="detail-media"
             >
-              <el-button size="small" type="primary" text>
-                {{ row.type === 'video' ? '上传视频' : '上传音频' }}
-              </el-button>
-            </el-upload>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
+              <el-upload
+                :show-file-list="false"
+                :before-upload="(f: UploadFile) => handleUpload(selected!.id, f)"
+                :accept="selected.type === 'video' ? 'video/*' : 'audio/*'"
+              >
+                <el-button type="primary" plain>
+                  <el-icon><Upload /></el-icon>
+                  {{ selected.type === 'video' ? '上传视频文件' : '上传音频文件' }}
+                </el-button>
+              </el-upload>
+              <span v-if="selected.file_path" class="detail-hint">已有文件：{{ selected.file_path }}</span>
+            </div>
+          </div>
+
+          <div class="detail-foot">
+            <el-button type="danger" plain @click="handleDelete(selected.id)">
+              <el-icon><Delete /></el-icon> 删除话术
+            </el-button>
+          </div>
+        </template>
+      </section>
+    </div>
+
+    <!-- 新建话术 -->
+    <el-dialog v-model="createVisible" title="新建话术" width="560px" destroy-on-close>
+      <ScriptForm @created="onCreated" />
+    </el-dialog>
 
     <!-- 试听用的音频元素，全列表共用一个 -->
     <audio ref="audioEl" @ended="playingId = null" @error="onPlayError" />
@@ -76,19 +133,36 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onDeactivated, ref } from 'vue'
+import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { useScriptsStore } from '@/stores/scripts'
 import { deleteScript, scriptFileUrl, toggleScript, uploadFile } from '@/api/scripts'
 import type { Script } from '@/types'
+import PageTitle from '@/components/layout/PageTitle.vue'
 import ScriptForm from '@/components/scripts/ScriptForm.vue'
 
 const store = useScriptsStore()
 
+const createVisible = ref(false)
 const audioEl = ref<HTMLAudioElement>()
 /** 正在试听的话术 id，null 表示没有在播 */
 const playingId = ref<number | null>(null)
+/** 列表中选中的话术 id */
+const selectedId = ref<number | null>(null)
+
+const selected = computed(() => store.scripts.find((s) => s.id === selectedId.value) ?? null)
+
+// 列表变化后（新建/删除/刷新）保证选中项仍然有效
+watch(
+  () => store.scripts,
+  (list) => {
+    if (!list.some((s) => s.id === selectedId.value)) {
+      selectedId.value = list[0]?.id ?? null
+    }
+  },
+  { immediate: true }
+)
 
 // 视图被 keep-alive 缓存，用 onActivated 让列表和地址保持一致
 onActivated(() => store.fetchAll())
@@ -99,10 +173,11 @@ const TYPE_LABELS: Record<string, string> = { text: '文字', audio: '音频', v
 function typeLabel(t: string): string { return TYPE_LABELS[t] || t }
 
 async function onCreated() {
+  createVisible.value = false
   await store.fetchAll()
 }
 
-async function handleToggle(row: any) {
+async function handleToggle(row: Script) {
   try {
     const result = await toggleScript(row.id)
     row.enabled = result.enabled
@@ -172,3 +247,171 @@ async function handleUpload(scriptId: number, file: UploadFile) {
   return false
 }
 </script>
+
+<style scoped>
+.script-layout {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.script-library,
+.script-detail {
+  padding: 18px;
+}
+
+.library-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: calc(100vh - 260px);
+  overflow-y: auto;
+  min-height: 160px;
+}
+
+/* ── 列表行 ── */
+.script-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 0.12s, background 0.12s;
+}
+.script-row:hover {
+  border-color: var(--el-color-primary-light-7);
+  background: #fafbff;
+}
+.script-row.selected {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--blue-soft);
+}
+/* 停用的话术整体降饱和，和启用状态一眼可分 */
+.script-row.disabled {
+  opacity: 0.55;
+}
+
+.script-type {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--slate-soft);
+  color: #55617a;
+}
+.script-type--audio {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.script-type--video {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.script-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.script-main b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.script-main small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.script-plays {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* ── 详情 ── */
+.detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.detail-toggle-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.detail-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.detail-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue-ink);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.detail-body {
+  min-height: 80px;
+}
+
+.detail-text {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: #f8fafd;
+  font-size: 12px;
+  line-height: 1.85;
+  color: #3a465e;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.detail-media {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.detail-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.detail-foot {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 1280px) {
+  .script-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .library-body {
+    max-height: 320px;
+  }
+}
+</style>

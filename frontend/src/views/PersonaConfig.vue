@@ -1,12 +1,23 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">人设配置</h1>
-    <el-card>
+    <PageTitle
+      eyebrow="PERSONA"
+      title="人设配置"
+      description="数字人的人设提示词决定它如何理解弹幕、以什么语气回复。"
+    />
+    <section class="panel persona-panel">
       <PersonaForm />
-    </el-card>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import PageTitle from '@/components/layout/PageTitle.vue'
 import PersonaForm from '@/components/persona/PersonaForm.vue'
 </script>
+
+<style scoped>
+.persona-panel {
+  padding: 18px;
+}
+</style>

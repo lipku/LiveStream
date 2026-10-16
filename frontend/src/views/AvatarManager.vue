@@ -1,22 +1,23 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">形象管理</h1>
+    <PageTitle
+      eyebrow="DIGITAL HUMAN"
+      title="形象管理"
+      description="上传形象视频生成数字人。生成任务在 LiveTalking 引擎侧执行，可离开页面稍后回来查看进度。"
+    >
+      <template #actions>
+        <el-button :loading="store.loading" @click="reload(true)">
+          <el-icon><Refresh /></el-icon> 刷新
+        </el-button>
+        <el-button type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon> 新建形象
+        </el-button>
+      </template>
+    </PageTitle>
 
-    <el-card style="margin-bottom: 20px">
-      <el-row align="middle" :gutter="12">
-        <el-col :span="14">
-          <span style="color: #909399; font-size: 13px">
-            数据来自 LiveTalking（{{ livestream.ltBaseUrl }}），共 {{ store.avatars.length }} 个形象
-          </span>
-        </el-col>
-        <el-col :span="10" style="text-align: right">
-          <el-button size="small" :loading="store.loading" @click="reload(true)">刷新</el-button>
-          <el-button type="primary" @click="openCreate">
-            <el-icon><Plus /></el-icon> 新建形象
-          </el-button>
-        </el-col>
-      </el-row>
-    </el-card>
+    <p class="list-meta">
+      数据来自 LiveTalking（{{ livestream.ltBaseUrl }}），共 {{ store.avatars.length }} 个形象
+    </p>
 
     <el-empty
       v-if="!store.loading && !store.avatars.length"
@@ -51,7 +52,7 @@
           <div class="avatar-card__body">
             <div class="avatar-card__title">
               <span class="avatar-card__name">{{ a.name || a.avatar_id }}</span>
-              <el-tag :type="statusType(a.status)" size="small">{{ statusLabel(a.status) }}</el-tag>
+              <span class="status-pill" :class="statusPill(a.status)"><i />{{ statusLabel(a.status) }}</span>
             </div>
             <div class="avatar-card__meta">
               <code>{{ a.avatar_id }}</code>
@@ -164,7 +165,8 @@ import { onActivated, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, genFileId } from 'element-plus'
 import type { UploadFile, UploadInstance, UploadRawFile } from 'element-plus'
-import { Picture, Plus, UploadFilled } from '@element-plus/icons-vue'
+import { Picture, Plus, Refresh, UploadFilled } from '@element-plus/icons-vue'
+import PageTitle from '@/components/layout/PageTitle.vue'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useLivestreamStore } from '@/stores/livestream'
 import {
@@ -222,11 +224,11 @@ function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status
 }
 
-function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
-  if (status === 'completed') return 'success'
-  if (status === 'pending' || status === 'running') return 'warning'
+function statusPill(status: string): string {
+  if (status === 'completed') return 'live'
+  if (status === 'pending' || status === 'running') return 'scheduled'
   if (status === 'failed') return 'danger'
-  return 'info'
+  return 'draft'
 }
 
 /** 生成中的形象不能启动会话 */
@@ -481,6 +483,12 @@ function handleUse(a: AdminAvatar) {
 </script>
 
 <style scoped>
+.list-meta {
+  margin: 0 0 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .avatar-card__thumb {
   display: block;
   width: 100%;
@@ -495,7 +503,7 @@ function handleUse(a: AdminAvatar) {
   width: 100%;
   height: 100%;
   aspect-ratio: 1 / 1;
-  color: #c0c4cc;
+  color: #c2cad9;
   background: #f5f7fa;
 }
 
@@ -511,9 +519,9 @@ function handleUse(a: AdminAvatar) {
 }
 
 .avatar-card__name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -524,16 +532,20 @@ function handleUse(a: AdminAvatar) {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  font-size: 12px;
-  color: #909399;
+  font-size: 11px;
+  color: var(--muted);
+}
+.avatar-card__meta code {
+  font-size: 10px;
+  color: var(--muted);
 }
 
 .avatar-card__desc {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.6;
-  color: #606266;
-  min-height: 38px;
+  color: #55617a;
+  min-height: 35px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -541,7 +553,7 @@ function handleUse(a: AdminAvatar) {
 }
 
 .avatar-card__desc--empty {
-  color: #c0c4cc;
+  color: #b6bfcc;
 }
 
 .avatar-card__actions {
@@ -549,7 +561,7 @@ function handleUse(a: AdminAvatar) {
   align-items: center;
   gap: 4px;
   padding: 8px 12px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
 }
 
 .avatar-card__actions .el-button + .el-button {

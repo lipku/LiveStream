@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import type { WSMessage } from '@/types'
 
 type MessageHandler = (msg: WSMessage) => void
@@ -8,6 +9,9 @@ class WSClient {
   private handlers: Map<string, Set<MessageHandler>> = new Map()
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectDelay = 1000
+
+  /** 供界面展示的连接状态（侧边栏指示点） */
+  readonly connected = ref(false)
 
   connect(url: string) {
     this.url = url
@@ -24,6 +28,7 @@ class WSClient {
 
     this.ws.onopen = () => {
       console.log('[WS] Connected')
+      this.connected.value = true
       this.reconnectDelay = 1000
     }
 
@@ -46,6 +51,7 @@ class WSClient {
 
     this.ws.onclose = () => {
       console.log('[WS] Disconnected')
+      this.connected.value = false
       this.reconnectTimer = setTimeout(() => this._connect(), this.reconnectDelay)
       this.reconnectDelay = Math.min(this.reconnectDelay * 2, 30000)
     }
@@ -77,6 +83,7 @@ class WSClient {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
     }
+    this.connected.value = false
     this.ws?.close()
     this.ws = null
   }

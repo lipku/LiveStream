@@ -1,11 +1,12 @@
 <template>
   <el-card class="avatar-player" :body-style="{ padding: '0' }">
-    <div class="avatar-player__stage">
+    <div class="avatar-player__stage" :class="{ 'is-live': connected }">
       <audio ref="audioElement" autoplay />
       <video ref="videoElement" v-show="connected" autoplay playsinline />
       <div v-if="!connected" class="avatar-player__placeholder">
-        <el-icon :size="42"><VideoCamera /></el-icon>
-        <span>{{ starting ? '正在连接数字人...' : '未连接数字人' }}</span>
+        <el-icon :size="30"><VideoCamera /></el-icon>
+        <b>{{ starting ? '正在连接数字人…' : '数字人直播预览区' }}</b>
+        <span>{{ starting ? '正在与 LiveTalking 建立 WebRTC 连接' : '点击「开始直播」后在此查看数字人实时画面' }}</span>
       </div>
     </div>
     <div class="avatar-player__footer">
@@ -158,16 +159,32 @@ defineExpose({ start, stop, connected, speaking, sessionId })
 </script>
 
 <style scoped>
+/* 卡片裁掉圆角外的溢色，舞台的深色底才能贴住 12px 圆角 */
+.avatar-player {
+  overflow: hidden;
+}
+
+/* 预览舞台：深色 16:9，底下垫一层网格 + 未连接提示，和原型的预览区一致。
+   网格用背景图而不是 ::before —— 伪元素是绝对定位，绘制顺序在流内的 <video> 之后，
+   会浮在画面上；背景图则永远在内容之下，视频一连上就自然盖住。 */
 .avatar-player__stage {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  background: #000;
-  border-radius: 4px 4px 0 0;
+  background-color: var(--stage);
+  border-radius: 0;
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* 网格只是「还没画面」时的占位底纹，连上后连同背景一起撤掉，
+   视频按 contain 留出的黑边也不会透出网格 */
+.avatar-player__stage:not(.is-live) {
+  background-image: linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 34px 34px;
 }
 
 .avatar-player__stage video {
@@ -180,22 +197,38 @@ defineExpose({ start, stop, connected, speaking, sessionId })
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  color: #909399;
+  gap: 8px;
+  padding: 26px;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: #93a0bb;
+  font-size: 12px;
+  text-align: center;
+}
+.avatar-player__placeholder b {
+  color: #e6ebf5;
   font-size: 13px;
+  font-weight: 600;
+}
+.avatar-player__placeholder span {
+  font-size: 11px;
+  max-width: 300px;
+  line-height: 1.6;
 }
 
 .avatar-player__footer {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  border-top: 1px solid #ebeef5;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .avatar-player__sid {
   margin-left: auto;
-  font-size: 12px;
-  color: #909399;
+  font-size: 11px;
+  color: var(--muted);
 }
 </style>
