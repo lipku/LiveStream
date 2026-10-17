@@ -33,7 +33,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [{ path: '/', label: '直播控制', icon: markRaw(Odometer) }],
   },
   {
-    heading: 'LiveTalking · 数字人引擎',
+    heading: '数字人引擎',
     items: [
       { path: '/avatars', label: '形象管理', icon: markRaw(Avatar) },
       { path: '/voices', label: '音色管理', icon: markRaw(Microphone) },
@@ -41,7 +41,7 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    heading: 'LiveStream · 直播控制端',
+    heading: '直播控制端',
     items: [
       { path: '/persona', label: '人设配置', icon: markRaw(UserFilled) },
       { path: '/scripts', label: '话术管理', icon: markRaw(Document) },

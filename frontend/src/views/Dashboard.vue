@@ -122,10 +122,15 @@
         </section>
 
         <!-- 数字人画面 + 字幕（仅 webrtc 模式浏览器可播放） -->
-        <AvatarPlayer v-if="store.useWebrtc" ref="playerRef" />
+        <AvatarPlayer
+          v-if="store.useWebrtc"
+          ref="playerRef"
+          :preview-src="previewThumbUrl"
+          :preview-caption="previewCaption"
+        />
 
         <!-- 模拟弹幕测试 -->
-        <section v-if="store.running" class="panel">
+        <section v-if="store.running" class="panel mock-panel">
           <div class="panel-heading">
             <div>
               <h2>弹幕测试</h2>
@@ -185,6 +190,7 @@ import { useVoicesStore } from '@/stores/voices'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useMultiavatarStore } from '@/stores/multiavatar'
 import { getSettings, setTtsVoice } from '@/api/settings'
+import { avatarThumbnailUrl } from '@/api/admin'
 import PageTitle from '@/components/layout/PageTitle.vue'
 import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
@@ -281,6 +287,36 @@ const offerPreset = computed<OfferParams>(() => {
     return { avatar: avatarId, ...(model ? { model } : {}) }
   }
   return {}
+})
+
+/** 当前选择对应的形象 id：动作编排取它的主形象 */
+const previewAvatarId = computed(() => {
+  const v = avatarChoice.value
+  if (v.startsWith('action:')) {
+    const id = Number(v.slice('action:'.length))
+    return multiavatarStore.actions.find((a) => a.id === id)?.avatar_id ?? ''
+  }
+  return v.startsWith('avatar:') ? v.slice('avatar:'.length) : ''
+})
+
+/** 预览区垫场用的缩略图；没选具体形象时为空，预览区维持原占位样式 */
+const previewThumbUrl = computed(() =>
+  previewAvatarId.value ? avatarThumbnailUrl(store.ltBaseUrl, previewAvatarId.value) : ''
+)
+
+/** 缩略图下方的说明文字 */
+const previewCaption = computed(() => {
+  const v = avatarChoice.value
+  if (v.startsWith('action:')) {
+    const id = Number(v.slice('action:'.length))
+    const action = multiavatarStore.actions.find((a) => a.id === id)
+    return action ? `预选动作编排 · ${action.name}` : ''
+  }
+  if (v.startsWith('avatar:')) {
+    const id = previewAvatarId.value
+    return `预选形象 · ${avatarsStore.nameOf(id) || id}`
+  }
+  return ''
 })
 
 /**
@@ -484,17 +520,25 @@ onBeforeRouteLeave(async () => {
 }
 
 /* ── 弹幕测试 ── */
+/* 与开播配置面板同样的内边距，四周留白对齐 */
+.mock-panel {
+  padding: 18px;
+}
 .mock-grid {
   display: grid;
   grid-template-columns: 110px 140px minmax(0, 1fr) 80px;
-  gap: 8px;
+  gap: 12px;
 }
 .mock-quick {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 10px;
+  margin-top: 12px;
+}
+/* 间距交给 flex gap，去掉 el-button 的默认相邻外边距 */
+.mock-quick .el-button + .el-button {
+  margin-left: 0;
 }
 .quick-label {
   font-size: 11px;

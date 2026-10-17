@@ -22,9 +22,9 @@
           <el-select v-model="form.livetalking_transport" style="width: 100%">
             <el-option label="WebRTC（浏览器直连播放）" value="webrtc" />
             <el-option label="虚拟摄像头（virtualcam）" value="virtualcam" />
-            <el-option label="RTMP 推流" value="rtmp" />
+            <!-- <el-option label="RTMP 推流" value="rtmp" />
             <el-option label="WebRTC 推流（rtcpush）" value="rtcpush" />
-            <el-option label="LiveKit" value="livekit" />
+            <el-option label="LiveKit" value="livekit" /> -->
           </el-select>
           <span style="color: #8390a5; font-size: 11px">
             需与 LiveTalking 启动时的 --transport 一致。非 WebRTC 时浏览器不播放视频
