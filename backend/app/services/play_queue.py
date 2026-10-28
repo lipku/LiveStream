@@ -58,36 +58,49 @@ class PlayQueue:
 
     # ── 入队 ──────────────────────────────────────────────────────
 
-    async def put_high(self, item: QueueItem):
-        """高优先级入队（追加到高优队尾，同优先级 FIFO）"""
+    async def put_high(self, item: QueueItem) -> bool:
+        """高优先级入队（追加到高优队尾，同优先级 FIFO）。合成失败不入队，返回 False。"""
         item.level = "high"
-        await self._maybe_tts(item)
+        if not await self._maybe_tts(item):
+            return False
         async with self._lock:
             self._high.append(item)
         logger.info(f"Queue put_high: [{item.source}] {item.content[:50]}... (high={len(self._high)}, low={len(self._low)})")
         await self._notify_change()
+        return True
 
-    async def put_low(self, item: QueueItem):
-        """低优先级入队（追加到低优队尾，同优先级 FIFO）"""
+    async def put_low(self, item: QueueItem) -> bool:
+        """低优先级入队（追加到低优队尾，同优先级 FIFO）。合成失败不入队，返回 False。"""
         item.level = "low"
-        await self._maybe_tts(item)
+        if not await self._maybe_tts(item):
+            return False
         async with self._lock:
             self._low.append(item)
         logger.info(f"Queue put_low: [{item.source}] {item.content[:50]}... (high={len(self._high)}, low={len(self._low)})")
         await self._notify_change()
+        return True
 
-    async def _maybe_tts(self, item: QueueItem):
+    async def _maybe_tts(self, item: QueueItem) -> bool:
         """若启用 TTS 本地服务且 item 为 text，则调用 TTS 接口转为音频路径。
 
-        在加锁前执行，避免阻塞队列其它操作；失败则保持原 text 项不变。
+        在加锁前执行，避免阻塞队列其它操作。
+        返回 False 表示合成失败，调用方直接跳过该项、不加入队列；
+        TTS 未启用时保持原 text 项不变，交给 LiveTalking 侧处理。
         """
         if item.type != "text" or not self._tts:
-            return
+            return True
+        if not getattr(self._tts, "enabled", True):
+            return True
         path = await self._tts.synthesize(item.content)
-        if path:
-            item.metadata["original_text"] = item.content
-            item.type = "audio"
-            item.content = path
+        if not path:
+            logger.warning(
+                f"TTS 合成失败，跳过队列项: [{item.source}] {item.content[:50]}"
+            )
+            return False
+        item.metadata["original_text"] = item.content
+        item.type = "audio"
+        item.content = path
+        return True
 
     # ── 出队 ──────────────────────────────────────────────────────
 

@@ -363,7 +363,7 @@ async def test_tts(data: dict | None = None, db: AsyncSession = Depends(get_db))
         return {"code": 0, "data": {"ok": False, "message": "未配置 TTS Model，请先点「获取」"}}
 
     # 测试固定用 edgetts 音色，与当前选中的音色无关（不传 voice_ref）
-    body = {"model": model, "input": "你好，这是一次语音合成测试。"} #, "voice": "edgetts"
+    body = {"model": model, "input": "你好，这是一次语音合成测试。", "voice": "edgetts"} 
 
     start = time.perf_counter()
     try:
