@@ -10,13 +10,13 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from app.database import get_db
 from app.models import Persona, Script, KnowledgeDocument, Voice
 from app.schemas import (
     PersonaUpdate, PersonaResponse,
-    ScriptCreate, ScriptUpdate, ScriptResponse,
+    ScriptCreate, ScriptUpdate, ScriptReorder, ScriptResponse,
     VoiceUpdate, VoiceResponse,
     KnowledgeCreate, KnowledgeResponse,
     LivestreamStartRequest, LivestreamStatusResponse,
@@ -445,19 +445,47 @@ async def list_scripts(
         stmt = stmt.where(Script.enabled == True)
     if type_filter:
         stmt = stmt.where(Script.type == type_filter)
-    stmt = stmt.order_by(Script.created_at.desc())
+    # 顺序模式依赖 sort_order 轮转，列表也按同一顺序展示
+    stmt = stmt.order_by(Script.sort_order.asc(), Script.id.asc())
     result = await db.execute(stmt)
     return [ScriptResponse(**s.to_dict()) for s in result.scalars().all()]
 
 
 @router.post("/api/scripts", response_model=ScriptResponse, tags=["scripts"])
 async def create_script(data: ScriptCreate, db: AsyncSession = Depends(get_db)):
-    script = Script(title=data.title, type=data.type, content=data.content, tags_list=data.tags)
+    # 新话术追加到队尾
+    max_order = (await db.execute(select(func.max(Script.sort_order)))).scalar() or 0
+    script = Script(
+        title=data.title,
+        type=data.type,
+        content=data.content,
+        tags_list=data.tags,
+        sort_order=max_order + 1,
+    )
     db.add(script)
     await db.commit()
     await db.refresh(script)
     logger.info(f"Script created: {script.title}")
     return ScriptResponse(**script.to_dict())
+
+
+@router.post("/api/scripts/reorder", tags=["scripts"])
+async def reorder_scripts(data: ScriptReorder, db: AsyncSession = Depends(get_db)):
+    """按传入的 id 顺序重排话术（前端上移/下移后整表提交）"""
+    if len(set(data.ids)) != len(data.ids):
+        raise HTTPException(status_code=422, detail="ids 不能重复")
+
+    result = await db.execute(select(Script))
+    by_id = {s.id: s for s in result.scalars().all()}
+    unknown = [i for i in data.ids if i not in by_id]
+    if unknown:
+        raise HTTPException(status_code=404, detail=f"话术不存在: {unknown}")
+
+    for index, script_id in enumerate(data.ids):
+        by_id[script_id].sort_order = index + 1
+    await db.commit()
+    logger.info(f"Scripts reordered: {data.ids}")
+    return {"code": 0, "msg": "ok"}
 
 
 @router.put("/api/scripts/{script_id}", response_model=ScriptResponse, tags=["scripts"])
@@ -870,7 +898,7 @@ async def start_livestream(req: LivestreamStartRequest):
             "item_id": item.id,
             "source": item.source,
             "title": item.metadata.get("title", ""),
-            "content_preview": item.content[:80],
+            "content_preview": item.preview[:80],
         })
 
     async def try_play_next():

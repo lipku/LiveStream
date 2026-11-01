@@ -41,26 +41,32 @@ def _sql_default(col) -> str | None:
     return None
 
 
-def _migrate_app_settings(conn) -> None:
-    """为已存在的 app_settings 表补充新增列（SQLite 不会自动加列）"""
-    from app.models import AppSettings
-
-    existing = {row[1] for row in conn.execute(text("PRAGMA table_info(app_settings)"))}
-    for col in AppSettings.__table__.columns:
+def _migrate_table(conn, model) -> None:
+    """为已存在的表补充新增列（SQLite 不会自动加列）"""
+    existing = {row[1] for row in conn.execute(text(f"PRAGMA table_info({model.__tablename__})"))}
+    for col in model.__table__.columns:
         if col.name in existing:
             continue
-        ddl = f"ALTER TABLE app_settings ADD COLUMN {col.name} {col.type.compile(dialect=engine.dialect)}"
+        ddl = f"ALTER TABLE {model.__tablename__} ADD COLUMN {col.name} {col.type.compile(dialect=engine.dialect)}"
         default = _sql_default(col)
         if default is not None:
             ddl += f" DEFAULT {default}"
         conn.execute(text(ddl))
 
 
+def _migrate_schemas(conn) -> None:
+    """对已有表做增量迁移（新增列）"""
+    from app.models import AppSettings, Script
+
+    for model in (AppSettings, Script):
+        _migrate_table(conn, model)
+
+
 async def init_db():
     """创建所有表"""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_migrate_app_settings)
+        await conn.run_sync(_migrate_schemas)
 
 
 async def get_db() -> AsyncSession:

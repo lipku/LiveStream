@@ -18,6 +18,8 @@ export interface Script {
   file_path: string | null
   tags: string[]
   enabled: boolean
+  /** 播放顺序：顺序模式下按此升序轮转 */
+  sort_order: number
   play_count: number
   last_used_at: string | null
   created_at: string | null

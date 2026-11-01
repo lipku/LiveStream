@@ -16,6 +16,8 @@ export interface AppSettingsData {
   tts_model: string
   /** 直播使用的音色（voice 表 id）；null 表示用服务端默认音色 */
   tts_voice_id: number | null
+  /** 话术补位播放方式：sequential 按列表顺序，random 加权随机 */
+  script_play_mode: 'sequential' | 'random'
 }
 
 export async function getSettings(): Promise<AppSettingsData> {

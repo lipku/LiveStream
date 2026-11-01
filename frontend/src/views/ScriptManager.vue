@@ -18,31 +18,68 @@
         <div class="panel-heading">
           <div>
             <h2>我的话术</h2>
-            <p>共 {{ store.scripts.length }} 条</p>
+            <p>共 {{ store.scripts.length }} 条 · 按{{ playMode === 'sequential' ? '顺序' : '随机' }}补位</p>
           </div>
           <el-button size="small" :loading="store.loading" @click="store.fetchAll()">刷新</el-button>
         </div>
 
-        <div v-loading="store.loading" class="library-body">
+        <!-- 补位播放方式：改动立即生效，下一次自动补位即按新方式取话术 -->
+        <div class="library-toolbar">
+          <span class="quick-label">补位方式</span>
+          <el-radio-group v-model="playMode" size="small" @change="handleModeChange">
+            <el-radio-button value="sequential">顺序</el-radio-button>
+            <el-radio-button value="random">随机</el-radio-button>
+          </el-radio-group>
+          <span class="library-tip">顺序模式按列表从上到下循环 · 拖动左侧手柄可调整顺序</span>
+        </div>
+
+        <div
+          v-loading="store.loading"
+          class="library-body"
+          @dragover="onBodyDragOver"
+          @drop.prevent="onBodyDrop"
+          @dragleave="onDragLeave"
+        >
           <el-empty
             v-if="!store.loading && !store.scripts.length"
             description="还没有话术，点击右上角新建"
             :image-size="70"
           />
-          <button
-            v-for="s in store.scripts"
+          <div
+            v-for="(s, index) in store.scripts"
             :key="s.id"
             class="script-row"
-            :class="{ selected: s.id === selectedId, disabled: !s.enabled }"
+            :class="{
+              selected: s.id === selectedId,
+              disabled: !s.enabled,
+              dragging: s.id === draggingId,
+              'drop-before': dropIndex === index,
+              'drop-after': index === store.scripts.length - 1 && dropIndex === store.scripts.length,
+            }"
+            role="button"
+            tabindex="0"
             @click="selectedId = s.id"
+            @keydown.enter.prevent="selectedId = s.id"
+            @dragover="onDragOver($event, index)"
+            @drop.prevent="onDrop"
           >
+            <span
+              class="script-drag"
+              draggable="true"
+              title="拖动调整顺序"
+              @dragstart="onDragStart($event, index)"
+              @dragend="onDragEnd"
+            >
+              <el-icon><Rank /></el-icon>
+            </span>
             <span class="script-type" :class="`script-type--${s.type}`">{{ typeLabel(s.type) }}</span>
             <span class="script-main">
               <b>{{ s.title }}</b>
               <small>{{ s.content?.slice(0, 40) || s.file_path || '（无内容）' }}</small>
             </span>
+            <span class="script-order" title="播放顺序">#{{ index + 1 }}</span>
             <span class="script-plays">{{ s.play_count }} 次</span>
-          </button>
+          </div>
         </div>
       </section>
 
@@ -136,8 +173,16 @@
 import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
+import { Rank } from '@element-plus/icons-vue'
 import { useScriptsStore } from '@/stores/scripts'
-import { deleteScript, scriptFileUrl, toggleScript, uploadFile } from '@/api/scripts'
+import {
+  deleteScript,
+  reorderScripts,
+  scriptFileUrl,
+  toggleScript,
+  uploadFile,
+} from '@/api/scripts'
+import { getSettings, updateSettings } from '@/api/settings'
 import type { Script } from '@/types'
 import PageTitle from '@/components/layout/PageTitle.vue'
 import ScriptForm from '@/components/scripts/ScriptForm.vue'
@@ -150,6 +195,9 @@ const audioEl = ref<HTMLAudioElement>()
 const playingId = ref<number | null>(null)
 /** 列表中选中的话术 id */
 const selectedId = ref<number | null>(null)
+
+/** 补位播放方式：下次自动补位时后端按此取话术 */
+const playMode = ref<'sequential' | 'random'>('random')
 
 const selected = computed(() => store.scripts.find((s) => s.id === selectedId.value) ?? null)
 
@@ -165,12 +213,122 @@ watch(
 )
 
 // 视图被 keep-alive 缓存，用 onActivated 让列表和地址保持一致
-onActivated(() => store.fetchAll())
+onActivated(() => {
+  store.fetchAll()
+  loadPlayMode()
+})
 // 切走时停掉试听，避免在后台继续响
 onDeactivated(stopPlay)
 
 const TYPE_LABELS: Record<string, string> = { text: '文字', audio: '音频', video: '视频' }
 function typeLabel(t: string): string { return TYPE_LABELS[t] || t }
+
+async function loadPlayMode() {
+  try {
+    const settings = await getSettings()
+    playMode.value = settings.script_play_mode === 'sequential' ? 'sequential' : 'random'
+  } catch {
+    // 读设置失败不影响话术列表，保持当前值
+  }
+}
+
+async function handleModeChange(value: string | number | boolean | undefined) {
+  const mode = value === 'sequential' ? 'sequential' : 'random'
+  try {
+    await updateSettings({ script_play_mode: mode })
+  } catch {
+    // 保存失败：回滚选中值，避免界面显示与实际播放方式不一致
+    playMode.value = mode === 'sequential' ? 'random' : 'sequential'
+  }
+}
+
+/** 把当前列表顺序提交给后端 */
+async function persistOrder() {
+  try {
+    await reorderScripts(store.scripts.map((s) => s.id))
+  } catch {
+    // 保存失败就回到服务端顺序，避免界面顺序与实际播放顺序不一致
+    await store.fetchAll()
+  }
+}
+
+// ── 拖动排序 ──
+/** 正在拖动的话术 id，null 表示没有在拖 */
+const draggingId = ref<number | null>(null)
+/** 落点边界下标（0..length），拖动时据此显示插入线 */
+const dropIndex = ref<number | null>(null)
+
+function onDragStart(event: DragEvent, index: number) {
+  const script = store.scripts[index]
+  if (!script) return
+  draggingId.value = script.id
+  dropIndex.value = index
+
+  const dt = event.dataTransfer
+  if (!dt) return
+  dt.effectAllowed = 'move'
+  // 某些浏览器不设置数据就不允许拖动
+  dt.setData('text/plain', String(script.id))
+  // 手柄很小，用整行做拖动影像更直观
+  const row = (event.currentTarget as HTMLElement).closest('.script-row')
+  if (row) dt.setDragImage(row, 16, 16)
+}
+
+function onDragOver(event: DragEvent, index: number) {
+  if (draggingId.value === null) return
+  event.preventDefault() // 不阻止默认行为就无法 drop
+  const dt = event.dataTransfer
+  if (dt) dt.dropEffect = 'move'
+  // 以行中线为界，决定落在该行之前还是之后
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  dropIndex.value = event.clientY > rect.top + rect.height / 2 ? index + 1 : index
+}
+
+/** 指针落在列表空白处（最后一行下方）时，落点算作列表末尾 */
+function onBodyDragOver(event: DragEvent) {
+  if (draggingId.value === null) return
+  if (event.target !== event.currentTarget) return
+  event.preventDefault()
+  dropIndex.value = store.scripts.length
+}
+
+function onBodyDrop(event: DragEvent) {
+  if (event.target !== event.currentTarget) return // 行内的 drop 已经处理过
+  event.preventDefault()
+  if (dropIndex.value === null) dropIndex.value = store.scripts.length
+  onDrop()
+}
+
+async function onDrop() {
+  const insertAt = dropIndex.value
+  const dragging = draggingId.value
+  onDragEnd()
+  if (insertAt === null || dragging === null) return
+
+  const from = store.scripts.findIndex((s) => s.id === dragging)
+  if (from < 0) return
+  // insertAt 是在移除前的列表坐标里算的，移除前面的项后边界要左移一位
+  const target = from < insertAt ? insertAt - 1 : insertAt
+  if (target === from) return
+
+  const [moved] = store.scripts.splice(from, 1)
+  store.scripts.splice(target, 0, moved)
+  await persistOrder()
+}
+
+function onDragEnd() {
+  draggingId.value = null
+  dropIndex.value = null
+}
+
+/** 拖出列表范围时收起插入线 */
+function onDragLeave(event: DragEvent) {
+  if (draggingId.value === null) return
+  const related = event.relatedTarget as Node | null
+  if (!related || !(event.currentTarget as HTMLElement).contains(related)) {
+    dropIndex.value = null
+  }
+}
 
 async function onCreated() {
   createVisible.value = false
@@ -261,6 +419,19 @@ async function handleUpload(scriptId: number, file: UploadFile) {
   padding: 18px;
 }
 
+/* 补位方式切换行 */
+.library-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.library-tip {
+  font-size: 10px;
+  color: var(--muted);
+}
+
 .library-body {
   display: flex;
   flex-direction: column;
@@ -339,10 +510,53 @@ async function handleUpload(scriptId: number, file: UploadFile) {
   white-space: nowrap;
 }
 
+/* 当前播放顺序（顺序模式下从上到下循环） */
+.script-order {
+  flex: none;
+  min-width: 16px;
+  text-align: center;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
 .script-plays {
   flex: none;
   font-size: 10px;
   color: var(--muted);
+}
+
+/* 拖动排序手柄 */
+.script-drag {
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin-left: -4px;
+  padding: 2px 1px;
+  color: var(--muted);
+  cursor: grab;
+}
+.script-drag:hover {
+  color: var(--el-color-primary);
+}
+.script-drag:active {
+  cursor: grabbing;
+}
+.script-drag .el-icon {
+  font-size: 14px;
+}
+
+/* 拖动中的行淡出，明确正在移动哪一条 */
+.script-row.dragging {
+  opacity: 0.45;
+}
+
+/* 插入位置：用内阴影画线，不占布局、拖动时行不会跳动 */
+.script-row.drop-before {
+  box-shadow: inset 0 2px 0 var(--el-color-primary);
+}
+.script-row.drop-after {
+  box-shadow: inset 0 -2px 0 var(--el-color-primary);
 }
 
 /* ── 详情 ── */

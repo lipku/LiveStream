@@ -27,6 +27,15 @@ class QueueItem:
     level: str = "low"       # "high" | "low"
     metadata: dict = field(default_factory=dict)  # {sender, original_message, script_id, ...}
 
+    @property
+    def preview(self) -> str:
+        """队列展示用的正文。
+
+        TTS 把 text 转成 audio 后 content 变成了音频路径，正文被挪到
+        metadata["original_text"]；展示时应优先取原文，避免列表里冒出一串文件路径。
+        """
+        return self.metadata.get("original_text") or self.content
+
 
 class PlayQueue:
     """线程安全的双 deque 优先播放队列"""
@@ -148,7 +157,7 @@ class PlayQueue:
             "type": item.type,
             "source": item.source,
             "title": item.metadata.get("title", ""),
-            "content_preview": item.content[:80],
+            "content_preview": item.preview[:80],
             "level": item.level,
         }
 
@@ -185,7 +194,7 @@ class PlayQueue:
         while self._running:
             try:
                 if self.low_length < self._min_size and self._script_manager:
-                    script_item = await self._script_manager.random_pick()
+                    script_item = await self._script_manager.pick()
                     if script_item:
                         await self.put_low(script_item)
             except Exception as e:

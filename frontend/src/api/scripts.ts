@@ -25,6 +25,11 @@ export async function toggleScript(id: number): Promise<{ enabled: boolean }> {
   return data
 }
 
+/** 按传入的 id 顺序重排话术（顺序模式按此轮转） */
+export async function reorderScripts(ids: number[]): Promise<void> {
+  await client.post('/api/scripts/reorder', { ids })
+}
+
 /** 音频话术的试听地址（<audio src> 直接引用；相对路径在开发走 Vite 代理，打包后由后端提供） */
 export function scriptFileUrl(scriptId: number): string {
   return `/api/scripts/${scriptId}/file`

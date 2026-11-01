@@ -41,6 +41,11 @@ class ScriptUpdate(BaseModel):
     enabled: bool | None = None
 
 
+class ScriptReorder(BaseModel):
+    """按新顺序排列的话术 id 列表（顺序模式按此轮转）"""
+    ids: list[int] = Field(default_factory=list)
+
+
 class ScriptResponse(BaseModel):
     id: int
     title: str
@@ -49,6 +54,7 @@ class ScriptResponse(BaseModel):
     file_path: str | None = None
     tags: list[str]
     enabled: bool
+    sort_order: int = 0
     play_count: int
     last_used_at: str | None = None
     created_at: str | None = None
