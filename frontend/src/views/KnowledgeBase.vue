@@ -6,6 +6,9 @@
       description="把产品资料、常见问题沉淀为可检索的知识资产，数字人回答弹幕时会优先使用这里的内容。"
     >
       <template #actions>
+        <el-button type="danger" plain :loading="clearing" @click="handleClearAll">
+          <el-icon><Delete /></el-icon> 清空知识库
+        </el-button>
         <el-button :loading="rebuilding" @click="handleRebuild">
           <el-icon><Refresh /></el-icon> 重建索引
         </el-button>
@@ -113,6 +116,84 @@
         </div>
       </section>
     </div>
+
+    <!-- ── 问答测试：验证检索效果与数字人的实际回答 ── -->
+    <section class="panel kb-test">
+      <div class="panel-heading">
+        <div>
+          <h2>问答测试</h2>
+          <p>模拟一条观众提问，查看检索到的片段与数字人会怎么回答</p>
+        </div>
+        <div class="kb-test__k">
+          <span class="field-label">召回片段</span>
+          <el-input-number
+            v-model="testK"
+            :min="1"
+            :max="10"
+            size="small"
+            controls-position="right"
+            style="width: 96px"
+          />
+        </div>
+      </div>
+
+      <div class="kb-query">
+        <el-input
+          v-model="testQuery"
+          placeholder="例如：这款面霜适合敏感肌吗？"
+          clearable
+          @keyup.enter="handleTest"
+        />
+        <el-button
+          type="primary"
+          :loading="testing"
+          :disabled="!testQuery.trim()"
+          @click="handleTest"
+        >
+          提问
+        </el-button>
+      </div>
+
+      <template v-if="testResult">
+        <el-alert
+          v-if="testResult.message"
+          class="kb-test__alert"
+          :title="testResult.message"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
+
+        <div class="kb-answer">
+          <div class="kb-answer__head">
+            <span class="field-label">数字人回答</span>
+            <span class="kb-answer__tag" :class="{ off: !testResult.answer }">
+              {{ testResult.answer ? '结合知识库生成' : '未生成回答' }}
+            </span>
+          </div>
+          <p class="kb-answer__text" :class="{ muted: !testResult.answer }">
+            {{ testResult.answer || '（没有拿到回答，看上方提示排查）' }}
+          </p>
+        </div>
+
+        <div class="kb-hits">
+          <div class="kb-hits__head">
+            命中片段 {{ testResult.chunks.length }} 条
+            <span class="kb-hits__tip">距离越小越相关</span>
+          </div>
+          <p v-if="!testResult.chunks.length" class="kb-hits__empty">
+            没有检索到内容，检查知识库里是否有相关资料
+          </p>
+          <div v-for="(c, i) in testResult.chunks" :key="i" class="kb-hit">
+            <div class="kb-hit__head">
+              <b>{{ c.title || '未命名资料' }}</b>
+              <span>#{{ c.doc_id || '-' }} · 距离 {{ c.distance.toFixed(3) }}</span>
+            </div>
+            <p class="kb-hit__text">{{ c.content }}</p>
+          </div>
+        </div>
+      </template>
+    </section>
   </div>
 </template>
 
@@ -121,7 +202,15 @@ import { computed, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { useKnowledgeStore } from '@/stores/knowledge'
-import { createDocument, uploadDocument, deleteDocument, rebuildIndex } from '@/api/knowledge'
+import {
+  clearDocuments,
+  createDocument,
+  uploadDocument,
+  deleteDocument,
+  rebuildIndex,
+  testKnowledgeQA,
+} from '@/api/knowledge'
+import type { KnowledgeQAResult } from '@/types'
 import PageTitle from '@/components/layout/PageTitle.vue'
 
 const store = useKnowledgeStore()
@@ -130,8 +219,15 @@ const newDocContent = ref('')
 const adding = ref(false)
 const uploading = ref(false)
 const rebuilding = ref(false)
+const clearing = ref(false)
 /** 列表里选中的文档 id，右侧详情展示它 */
 const selectedId = ref<number | null>(null)
+
+// ── 问答测试 ──
+const testQuery = ref('')
+const testK = ref(3)
+const testing = ref(false)
+const testResult = ref<KnowledgeQAResult | null>(null)
 
 onMounted(async () => {
   await store.fetchAll()
@@ -203,6 +299,47 @@ async function handleRebuild() {
     // error handled
   } finally {
     rebuilding.value = false
+  }
+}
+
+/** 清空知识库：文档记录、上传文件、向量索引一并删除，不可恢复 */
+async function handleClearAll() {
+  try {
+    await ElMessageBox.confirm(
+      `将删除全部 ${store.documents.length} 份资料、已上传的文件与向量索引，且不可恢复。确认清空？`,
+      '清空知识库',
+      { type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消' }
+    )
+  } catch {
+    return // 取消
+  }
+
+  clearing.value = true
+  try {
+    const res = await clearDocuments()
+    ElMessage.success(`已清空 ${res.deleted} 份资料，删除 ${res.removed_files} 个文件`)
+    testResult.value = null
+    await store.fetchAll()
+    selectFirst()
+  } catch {
+    // error handled
+  } finally {
+    clearing.value = false
+  }
+}
+
+/** 问答测试：拿检索片段 + 数字人回答，不写进直播对话记忆 */
+async function handleTest() {
+  const query = testQuery.value.trim()
+  if (!query) return
+
+  testing.value = true
+  try {
+    testResult.value = await testKnowledgeQA({ query, k: testK.value })
+  } catch {
+    // error handled
+  } finally {
+    testing.value = false
   }
 }
 </script>
@@ -381,6 +518,127 @@ async function handleRebuild() {
   color: #3a465e;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* ── 问答测试 ── */
+.kb-test {
+  margin-top: 14px;
+  padding: 18px;
+}
+
+.kb-test__k {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kb-query {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.kb-test__alert {
+  margin-top: 12px;
+}
+
+.kb-answer {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--blue-soft);
+  border-radius: var(--radius-md);
+  background: #f7f8ff;
+}
+.kb-answer__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.kb-answer__tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--blue-soft);
+  color: var(--blue-ink);
+  font-size: 10px;
+  font-weight: 600;
+}
+.kb-answer__tag.off {
+  background: var(--slate-soft);
+  color: var(--muted);
+}
+.kb-answer__text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--blue-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.kb-answer__text.muted {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kb-hits {
+  margin-top: 14px;
+}
+.kb-hits__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.kb-hits__tip {
+  font-weight: 400;
+}
+.kb-hits__empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kb-hit {
+  margin-bottom: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.kb-hit__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.kb-hit__head b {
+  font-size: 12px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb-hit__head span {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.kb-hit__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #3a465e;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 @media (max-width: 1280px) {

@@ -18,7 +18,7 @@ from app.schemas import (
     PersonaUpdate, PersonaResponse,
     ScriptCreate, ScriptUpdate, ScriptReorder, ScriptResponse,
     VoiceUpdate, VoiceResponse,
-    KnowledgeCreate, KnowledgeResponse,
+    KnowledgeCreate, KnowledgeResponse, KnowledgeQuery,
     LivestreamStartRequest, LivestreamStatusResponse,
 )
 from app.utils.logger import logger
@@ -793,6 +793,84 @@ async def upload_document(
         await db.commit()
 
     return {"code": 0, "id": doc.id, "file_path": filepath, "chunk_count": doc.chunk_count}
+
+
+def _is_managed_doc_file(path: str) -> bool:
+    """上传文件是否在知识库目录下（清空时只删自己管理的文件）"""
+    try:
+        root = os.path.abspath(_settings.knowledge_docs_path)
+        return os.path.commonpath([root, os.path.abspath(path)]) == root
+    except (ValueError, OSError):
+        return False
+
+
+@router.delete("/api/knowledge/documents", tags=["knowledge"])
+async def clear_documents(db: AsyncSession = Depends(get_db)):
+    """清空知识库：删除全部文档记录、上传的文件与向量索引"""
+    result = await db.execute(select(KnowledgeDocument))
+    docs = result.scalars().all()
+
+    removed_files = 0
+    for doc in docs:
+        if doc.file_path and _is_managed_doc_file(doc.file_path) and os.path.exists(doc.file_path):
+            try:
+                os.remove(doc.file_path)
+                removed_files += 1
+            except OSError as e:
+                logger.warning(f"删除知识库文件失败 {doc.file_path}: {e}")
+        await db.delete(doc)
+    await db.commit()
+
+    llm = _get_llm_service()
+    if llm and llm._knowledge_base:
+        await llm._knowledge_base.clear()
+
+    logger.info(f"Knowledge base cleared: {len(docs)} docs, {removed_files} files removed")
+    return {"code": 0, "deleted": len(docs), "removed_files": removed_files}
+
+
+@router.post("/api/knowledge/test", tags=["knowledge"])
+async def test_knowledge_qa(data: KnowledgeQuery):
+    """知识库问答测试：检索相关片段 + 用与直播相同的提示词生成回答（不写记忆）"""
+    llm = _get_llm_service()
+    kb = getattr(llm, "_knowledge_base", None) if llm else None
+
+    if kb is None:
+        return {
+            "code": 0, "query": data.query, "answer": "", "chunks": [],
+            "kb_ready": False, "llm_ready": bool(llm and llm.client),
+            "message": "知识库未初始化，请检查 Embedding 配置后重启服务",
+        }
+
+    hits = await kb.search_with_scores(data.query, k=data.k)
+    chunks = []
+    for doc, distance in hits:
+        meta = doc.metadata or {}
+        chunks.append({
+            "content": doc.page_content,
+            "title": meta.get("title", ""),
+            "doc_id": meta.get("doc_id", ""),
+            "distance": round(float(distance), 4),
+        })
+
+    llm_ready = bool(llm and llm.client)
+    message = ""
+    if not chunks:
+        message = "没有检索到相关片段：知识库为空，或问题与资料内容不相关"
+    elif not llm_ready:
+        message = "未配置 LLM API Key，只能看到检索结果，无法生成回答"
+
+    answer = ""
+    if chunks and llm_ready:
+        kb_context = "\n".join(c["content"] for c in chunks)
+        answer = await llm.answer_with_knowledge(data.query, kb_context)
+        if not answer:
+            message = "调用 LLM 失败，请检查模型配置或网络"
+
+    return {
+        "code": 0, "query": data.query, "answer": answer, "chunks": chunks,
+        "kb_ready": kb.ready, "llm_ready": llm_ready, "message": message,
+    }
 
 
 @router.delete("/api/knowledge/documents/{doc_id}", tags=["knowledge"])

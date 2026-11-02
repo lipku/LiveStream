@@ -169,3 +169,51 @@ class KnowledgeBase:
         except Exception as e:
             logger.warning(f"Knowledge base search error: {e}")
             return []
+
+    async def search_with_scores(self, query: str, k: int = 3) -> list[tuple]:
+        """检索片段并带上距离（供问答测试展示匹配程度）
+
+        返回 [(Document, distance)]，距离越小越相关（Chroma 默认 L2）。
+        """
+        if self._vectorstore is None:
+            return []
+        try:
+            return self._vectorstore.similarity_search_with_score(query, k=k)
+        except Exception as e:
+            logger.warning(f"Knowledge base search with scores failed: {e}")
+            return []
+
+    @property
+    def ready(self) -> bool:
+        """向量库是否已建立（清空后为 False，直到再次添加文档）"""
+        return self._vectorstore is not None
+
+    async def clear(self):
+        """清空整个向量索引（配合「清空知识库」使用）"""
+        if self._vectorstore is None:
+            # 索引本来就没建起来，但持久化目录里可能残留旧 collection，
+            # 这里同样尝试清掉，保证「清空」是幂等的
+            self._drop_stale_collection()
+            return
+
+        try:
+            self._vectorstore.delete_collection()
+            logger.info("Knowledge base: cleared all vectors")
+        except Exception as e:
+            logger.warning(f"Failed to clear Chroma collection: {e}")
+        finally:
+            self._vectorstore = None
+
+    def _drop_stale_collection(self):
+        """向量库未加载时，直接删掉持久化目录里的 collection 文件"""
+        if not os.path.isdir(self.persist_path):
+            return
+        try:
+            import chromadb
+            client = chromadb.PersistentClient(path=self.persist_path)
+            for col in client.list_collections():
+                name = col.name if hasattr(col, "name") else str(col)
+                client.delete_collection(name)
+                logger.info(f"Knowledge base: dropped stale collection {name}")
+        except Exception as e:
+            logger.warning(f"Failed to drop stale Chroma collections: {e}")

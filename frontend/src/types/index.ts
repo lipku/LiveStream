@@ -49,6 +49,25 @@ export interface KnowledgeDoc {
   created_at: string | null
 }
 
+/** 知识库问答测试命中片段：distance 越小越相关 */
+export interface KnowledgeQAChunk {
+  content: string
+  title: string
+  doc_id: string
+  distance: number
+}
+
+export interface KnowledgeQAResult {
+  query: string
+  /** 数字人的回答（LLM 未配置或调用失败时为空） */
+  answer: string
+  chunks: KnowledgeQAChunk[]
+  kb_ready: boolean
+  llm_ready: boolean
+  /** 后端给出的提示：索引为空 / 未配置 Key / 调用失败等 */
+  message: string
+}
+
 // ── Danmaku ──
 export interface DanmakuEvent {
   type: string

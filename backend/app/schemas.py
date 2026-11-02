@@ -97,6 +97,12 @@ class KnowledgeResponse(BaseModel):
     created_at: str | None = None
 
 
+class KnowledgeQuery(BaseModel):
+    """知识库问答测试请求"""
+    query: str = Field(..., min_length=1, max_length=500)
+    k: int = Field(default=3, ge=1, le=10)
+
+
 # ── Events / Livestream ───────────────────────────────────────────
 
 class DanmakuEvent(BaseModel):

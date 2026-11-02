@@ -89,7 +89,7 @@ class LLMService:
         parts.extend([
             "",
             "直播间有观众发弹幕时，你需要：",
-            "1. 如果弹幕是提问，用口语化的方式简短回答",
+            "1. 如果弹幕是提问，严格按照知识库内容，不要随意发挥，用口语化的方式简短回答",
             "2. 如果弹幕是闲聊，用风趣幽默的方式互动",
             "3. 回复控制在1-2句话，适合TTS语音播报",
             "4. 不要使用表情符号和特殊字符",
@@ -125,6 +125,7 @@ class LLMService:
                 logger.warning(f"Knowledge base search failed: {e}")
 
         messages = self._build_messages(message, sender, kb_context)
+        logger.info(f"LLM messages: {messages}")
 
         # 多角色路由：注入角色列表，要求 LLM 首行输出 AVATAR:<id>
         avatar_list = self._avatar_list(avatars)
@@ -280,3 +281,28 @@ class LLMService:
         if self._knowledge_base:
             await self._knowledge_base.rebuild()
             logger.info("Knowledge base rebuilt")
+
+    async def answer_with_knowledge(self, question: str, kb_context: str = "") -> str:
+        """知识库问答测试：用给定参考知识直接回答。
+
+        与弹幕回复共用同一套 system prompt（人设 + 口语化、1-2 句），
+        但不读写短期记忆，避免污染真实观众的对话上下文。
+        """
+        if self.client is None:
+            return ""
+
+        messages = [
+            {"role": "system", "content": self._build_system_prompt(kb_context)},
+            {"role": "user", "content": f"[测试观众] {question}"},
+        ]
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.llm_model,
+                messages=messages,
+                max_tokens=300,
+                temperature=0.3,  # 测试看重准确性，比直播时更保守
+            )
+            return (response.choices[0].message.content or "").strip()
+        except Exception as e:
+            logger.error(f"Knowledge QA test failed: {e}")
+            return ""
