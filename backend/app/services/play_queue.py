@@ -50,6 +50,8 @@ class PlayQueue:
         self._min_size = 2
         self._fill_interval = 3.0
         self._running = False
+        # 暂停出队：当前这条播完后不再送下一条，直到 resume()
+        self._paused = False
         self._on_change: Optional[callable] = None  # 队列变更回调
 
     def set_on_change(self, callback):
@@ -126,6 +128,22 @@ class PlayQueue:
         if item:
             await self._notify_change()
         return item
+
+    # ── 暂停 / 继续 ───────────────────────────────────────────────
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def pause(self):
+        """暂停出队：正在播的这条不受影响，播完后不再送下一条"""
+        self._paused = True
+        logger.info("PlayQueue paused")
+
+    def resume(self):
+        """恢复出队"""
+        self._paused = False
+        logger.info("PlayQueue resumed")
 
     # ── 队列信息 ──────────────────────────────────────────────────
 

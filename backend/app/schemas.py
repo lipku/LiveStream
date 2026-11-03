@@ -126,6 +126,7 @@ class LivestreamStatusResponse(BaseModel):
     session_id: str = ""
     queue_high_count: int = 0
     queue_low_count: int = 0
+    queue_paused: bool = False
     danmaku_count: int = 0
     is_speaking: bool = False
 

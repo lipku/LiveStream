@@ -1,7 +1,14 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getLivestreamStatus, startLivestream as apiStart, stopLivestream as apiStop, getLivetalkingSessions } from '@/api/livestream'
+import {
+  getLivestreamStatus,
+  startLivestream as apiStart,
+  stopLivestream as apiStop,
+  getLivetalkingSessions,
+  pauseQueue as apiPauseQueue,
+  resumeQueue as apiResumeQueue,
+} from '@/api/livestream'
 import { getSettings } from '@/api/settings'
 import type { LivetalkingSession } from '@/types'
 import { wsClient } from '@/api/ws'
@@ -12,6 +19,8 @@ export const useLivestreamStore = defineStore('livestream', () => {
   const sessionId = ref('')
   const danmakuCount = ref(0)
   const isSpeaking = ref(false)
+  /** 播放队列是否暂停：暂停后当前这条播完就不再自动播下一条 */
+  const queuePaused = ref(false)
   const ltBaseUrl = ref('http://127.0.0.1:8010')
   /** LiveTalking 输出方式，webrtc 时前端才直连播放 */
   const ltTransport = ref('webrtc')
@@ -29,6 +38,7 @@ export const useLivestreamStore = defineStore('livestream', () => {
       sessionId.value = status.session_id
       danmakuCount.value = status.danmaku_count
       isSpeaking.value = status.is_speaking
+      queuePaused.value = status.queue_paused
     } catch {
       // ignore
     }
@@ -73,18 +83,38 @@ export const useLivestreamStore = defineStore('livestream', () => {
     sessionId.value = sid
     danmakuCount.value = 0
     isSpeaking.value = false
+    queuePaused.value = false
   }
 
   async function stopLive() {
     await apiStop()
     running.value = false
     isSpeaking.value = false
+    queuePaused.value = false
+  }
+
+  /** 暂停队列：当前这条播完后停住，直到点击继续 */
+  async function pauseQueue() {
+    await apiPauseQueue()
+    queuePaused.value = true
+  }
+
+  /** 继续队列：立即接着播下一条 */
+  async function resumeQueue() {
+    await apiResumeQueue()
+    queuePaused.value = false
   }
 
   // Listen to WebSocket status events
   wsClient.on('status_change', (msg) => {
     running.value = msg.running
     if (msg.room_id) roomId.value = msg.room_id
+    if (!msg.running) queuePaused.value = false
+  })
+
+  // 暂停/继续后后端广播，多个页面/窗口一起同步
+  wsClient.on('queue_paused', (msg) => {
+    queuePaused.value = !!msg.paused
   })
 
   wsClient.on('danmaku', () => { danmakuCount.value++ })
@@ -101,8 +131,9 @@ export const useLivestreamStore = defineStore('livestream', () => {
   })
 
   return {
-    running, roomId, sessionId, danmakuCount, isSpeaking,
+    running, roomId, sessionId, danmakuCount, isSpeaking, queuePaused,
     ltBaseUrl, ltTransport, useWebrtc, ltSessions, fetchingSessions,
-    fetchStatus, fetchLtBaseUrl, setLtConfig, fetchSessions, startLive, stopLive,
+    fetchStatus, fetchLtBaseUrl, setLtConfig, fetchSessions,
+    startLive, stopLive, pauseQueue, resumeQueue,
   }
 })

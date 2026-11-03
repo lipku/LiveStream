@@ -5,6 +5,25 @@
         <h2>播放队列</h2>
         <p>高优 {{ queue.highItems.length }} · 低优 {{ queue.lowItems.length }}</p>
       </div>
+      <div class="queue-actions">
+        <el-button
+          v-if="!live.queuePaused"
+          size="small"
+          :disabled="!live.running"
+          @click="handlePause"
+        >
+          <el-icon><VideoPause /></el-icon> 暂停
+        </el-button>
+        <el-button v-else size="small" type="primary" @click="handleResume">
+          <el-icon><VideoPlay /></el-icon> 继续
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 暂停提示：当前这条播完就停下 -->
+    <div v-if="live.queuePaused" class="queue-paused">
+      <span class="status-pill scheduled"><i />已暂停</span>
+      <span>播完当前内容后暂停，点「继续」恢复</span>
     </div>
 
     <!-- 正在播放 -->
@@ -48,13 +67,36 @@
 </template>
 
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { useQueueStore } from '@/stores/queue'
+import { useLivestreamStore } from '@/stores/livestream'
 
 const queue = useQueueStore()
+const live = useLivestreamStore()
 
 function sourceLabel(source: string): string {
   const map: Record<string, string> = { danmaku: '弹幕', gift: '礼物', follow: '关注', script: '话术' }
   return map[source] || source
+}
+
+/** 暂停：当前这条播完后不再出队 */
+async function handlePause() {
+  try {
+    await live.pauseQueue()
+    ElMessage.success('已暂停：当前内容播完后不再播放下一话术')
+  } catch {
+    // error handled by interceptor
+  }
+}
+
+/** 继续：立即接着播下一条 */
+async function handleResume() {
+  try {
+    await live.resumeQueue()
+    ElMessage.success('已继续自动播放')
+  } catch {
+    // error handled by interceptor
+  }
 }
 
 </script>
@@ -62,6 +104,29 @@ function sourceLabel(source: string): string {
 <style scoped>
 .queue-panel {
   padding: 18px;
+}
+
+/* 暂停 / 继续 */
+.queue-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.queue-paused {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--amber-soft);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--amber);
+}
+.queue-paused .status-pill {
+  flex: none;
 }
 
 .queue-current {

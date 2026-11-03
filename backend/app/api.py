@@ -947,6 +947,8 @@ async def start_livestream(req: LivestreamStartRequest):
 
     # 每次队列变更自动广播到前端（put_high/put_low/get_next 内部触发）
     queue.set_on_change(lambda: _broadcast_queue_update(queue))
+    # 新一场直播从播放状态开始（上一场如果停在暂停，不复用）
+    queue.resume()
 
     # 1. 重新加载最新人设（前端可能刚改了 persona）
     async with async_session() as db:
@@ -985,6 +987,11 @@ async def start_livestream(req: LivestreamStartRequest):
             return
         async with _playback_lock:
             while True:
+                # 暂停期间不出队：当前这条播完后停在这里，等「继续」再触发
+                if queue.paused:
+                    logger.info("Playback paused, waiting for resume")
+                    return
+
                 # 阻塞等待队列有数据
                 item = await queue.get_next()
                 if item is None:
@@ -1103,6 +1110,36 @@ async def get_queue():
     return await queue.snapshot()
 
 
+@router.post("/api/queue/pause", tags=["queue"])
+async def pause_queue():
+    """暂停队列：当前这条播完后不再播放下一话术"""
+    from app.main import app
+    queue = app.state.play_queue
+    if queue is None or not getattr(app.state, "_livestream_running", False):
+        raise HTTPException(status_code=400, detail="直播未启动")
+    queue.pause()
+    await _broadcast_status({"type": "queue_paused", "paused": True})
+    logger.info("Queue paused by user")
+    return {"code": 0, "msg": "ok", "paused": True}
+
+
+@router.post("/api/queue/resume", tags=["queue"])
+async def resume_queue():
+    """继续队列：立即接着播下一条（暂停期间 playback_ended 被忽略）"""
+    from app.main import app
+    queue = app.state.play_queue
+    if queue is None or not getattr(app.state, "_livestream_running", False):
+        raise HTTPException(status_code=400, detail="直播未启动")
+    queue.resume()
+    await _broadcast_status({"type": "queue_paused", "paused": False})
+    # 暂停时播完的那条已经丢了触发，这里补一次
+    handler = getattr(app.state, "_try_play_next", None)
+    if handler:
+        asyncio.create_task(handler()).add_done_callback(_log_task_exception)
+    logger.info("Queue resumed by user")
+    return {"code": 0, "msg": "ok", "paused": False}
+
+
 @router.post("/api/livestream/stop", tags=["livestream"])
 async def stop_livestream():
     """停止直播"""
@@ -1116,10 +1153,11 @@ async def stop_livestream():
             logger.warning(f"Disconnect collector error: {e}")
         app.state.collector = None
 
-    # 停止队列
+    # 停止队列（残留的暂停状态一并清掉，下一场从播放开始）
     if app.state.play_queue:
         await app.state.play_queue.stop_auto_fill()
         await app.state.play_queue.clear()
+        app.state.play_queue.resume()
 
     # 断开 LiveTalking（保留 session）
     if app.state.lt_client:
@@ -1168,6 +1206,7 @@ async def get_livestream_status():
         session_id=getattr(app.state, '_session_id', ''),
         queue_high_count=queue.high_length if queue else 0,
         queue_low_count=queue.low_length if queue else 0,
+        queue_paused=queue.paused if queue else False,
         danmaku_count=getattr(app.state, '_danmaku_count', 0),
         is_speaking=False,
     )

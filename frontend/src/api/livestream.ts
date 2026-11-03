@@ -22,3 +22,13 @@ export async function getLivestreamStatus(): Promise<LivestreamStatus> {
 export async function interruptLivestream(): Promise<void> {
   await client.post('/api/livestream/interrupt')
 }
+
+/** 暂停队列：当前这条播完后不再播放下一话术 */
+export async function pauseQueue(): Promise<void> {
+  await client.post('/api/queue/pause')
+}
+
+/** 继续队列：立刻接着播下一条 */
+export async function resumeQueue(): Promise<void> {
+  await client.post('/api/queue/resume')
+}
