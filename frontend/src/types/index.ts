@@ -15,6 +15,8 @@ export interface Script {
   title: string
   type: 'text' | 'audio' | 'video'
   content: string
+  /** AI 泛化模板：{} 内 / 分割整句、[] 内 | 分割同义词；空串表示未泛化 */
+  generalized: string
   file_path: string | null
   tags: string[]
   enabled: boolean

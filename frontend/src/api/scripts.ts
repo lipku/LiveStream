@@ -20,6 +20,12 @@ export async function deleteScript(id: number): Promise<void> {
   await client.delete(`/api/scripts/${id}`)
 }
 
+/** AI 泛化：把文字话术改写成变量模板并保存，同时返回解析示例 */
+export async function generalizeScript(id: number): Promise<{ code: number; script: Script; samples: string[] }> {
+  const { data } = await client.post(`/api/scripts/${id}/generalize`, null, { timeout: 120000 })
+  return data
+}
+
 export async function toggleScript(id: number): Promise<{ enabled: boolean }> {
   const { data } = await client.post(`/api/scripts/${id}/toggle`)
   return data

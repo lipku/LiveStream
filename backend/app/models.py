@@ -64,6 +64,8 @@ class Script(Base):
     title: Mapped[str] = mapped_column(String(200), default="")
     type: Mapped[str] = mapped_column(String(20), default="text")
     content: Mapped[str] = mapped_column(Text, default="")
+    # AI 泛化模板：{} 内 / 分割整句、[] 内 | 分割同义词；为空表示未泛化
+    generalized: Mapped[str] = mapped_column(Text, default="")
     file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     tags: Mapped[str] = mapped_column(Text, default="[]")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -90,6 +92,7 @@ class Script(Base):
             "title": self.title,
             "type": self.type,
             "content": self.content,
+            "generalized": self.generalized or "",
             "file_path": self.file_path,
             "tags": self.tags_list,
             "enabled": self.enabled,

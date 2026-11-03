@@ -37,6 +37,8 @@ class ScriptCreate(BaseModel):
 class ScriptUpdate(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=200)
     content: str | None = None
+    # AI 泛化模板（用户可编辑后保存）
+    generalized: str | None = None
     tags: list[str] | None = None
     enabled: bool | None = None
 
@@ -51,6 +53,7 @@ class ScriptResponse(BaseModel):
     title: str
     type: str
     content: str
+    generalized: str = ""
     file_path: str | None = None
     tags: list[str]
     enabled: bool

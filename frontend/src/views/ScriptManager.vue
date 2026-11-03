@@ -118,6 +118,56 @@
           <div class="detail-body">
             <p v-if="selected.content" class="detail-text">{{ selected.content }}</p>
 
+            <!-- AI 泛化：仅文字话术；模板可自由编辑后保存 -->
+            <div v-if="selected.type === 'text'" class="generalize-block">
+              <div class="generalize-head">
+                <span class="generalize-title">AI 泛化</span>
+                <span class="detail-hint">
+                  {} 内用 / 分割整句、[] 内用 | 分割同义词，播放时随机选一个
+                </span>
+              </div>
+
+              <template v-if="selected.generalized">
+                <el-input
+                  v-model="generalizedDraft"
+                  type="textarea"
+                  :rows="5"
+                  class="generalize-editor"
+                  placeholder="泛化模板：{句子A/句子B} 与 [词1|词2|词3]"
+                />
+                <div class="generalize-actions">
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="savingGeneralized"
+                    :disabled="!generalizedDraft.trim()"
+                    @click="handleSaveGeneralized(selected)"
+                  >
+                    保存模板
+                  </el-button>
+                  <el-button size="small" :loading="generalizing" @click="handleGeneralize(selected)">
+                    重新泛化
+                  </el-button>
+                  <span class="detail-hint">已泛化：播放时使用模板，原始正文仅用于重新泛化</span>
+                </div>
+                <div v-if="samples.length" class="generalize-samples">
+                  <div class="generalize-samples__head">解析示例（生成时）</div>
+                  <p v-for="(sample, index) in samples" :key="index">{{ sample }}</p>
+                </div>
+              </template>
+              <el-button
+                v-else
+                size="small"
+                type="primary"
+                plain
+                :loading="generalizing"
+                :disabled="!selected.content?.trim()"
+                @click="handleGeneralize(selected)"
+              >
+                <el-icon><MagicStick /></el-icon> AI 泛化
+              </el-button>
+            </div>
+
             <!-- 音频话术：试听（文件由后端 /api/scripts/{id}/file 提供） -->
             <div v-if="selected.type === 'audio'" class="detail-media">
               <el-button
@@ -151,6 +201,9 @@
           </div>
 
           <div class="detail-foot">
+            <el-button type="primary" plain @click="openEdit(selected)">
+              <el-icon><Edit /></el-icon> 编辑话术
+            </el-button>
             <el-button type="danger" plain @click="handleDelete(selected.id)">
               <el-icon><Delete /></el-icon> 删除话术
             </el-button>
@@ -164,22 +217,62 @@
       <ScriptForm @created="onCreated" />
     </el-dialog>
 
+    <!-- 编辑话术：音频 / 视频只改标题与标签，正文即文件路径 -->
+    <el-dialog v-model="editVisible" title="编辑话术" width="560px" destroy-on-close>
+      <el-form :model="editForm" label-width="80px">
+        <el-form-item label="标题">
+          <el-input v-model="editForm.title" maxlength="200" show-word-limit placeholder="话术标题" />
+        </el-form-item>
+        <el-form-item v-if="editingType === 'text'" label="内容">
+          <el-input
+            v-model="editForm.content"
+            type="textarea"
+            :rows="6"
+            placeholder="输入话术文字内容..."
+          />
+        </el-form-item>
+        <el-form-item label="标签">
+          <el-select
+            v-model="editForm.tags"
+            multiple
+            filterable
+            allow-create
+            placeholder="输入标签按回车"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="savingEdit"
+          :disabled="!editForm.title.trim()"
+          @click="handleSaveEdit"
+        >
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- 试听用的音频元素，全列表共用一个 -->
     <audio ref="audioEl" @ended="playingId = null" @error="onPlayError" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
-import { Rank } from '@element-plus/icons-vue'
+import { Edit, MagicStick, Rank } from '@element-plus/icons-vue'
 import { useScriptsStore } from '@/stores/scripts'
 import {
   deleteScript,
+  generalizeScript,
   reorderScripts,
   scriptFileUrl,
   toggleScript,
+  updateScript,
   uploadFile,
 } from '@/api/scripts'
 import { getSettings, updateSettings } from '@/api/settings'
@@ -200,6 +293,19 @@ const selectedId = ref<number | null>(null)
 const playMode = ref<'sequential' | 'random'>('random')
 
 const selected = computed(() => store.scripts.find((s) => s.id === selectedId.value) ?? null)
+
+// ── AI 泛化模板草稿 ──
+const generalizing = ref(false)
+const savingGeneralized = ref(false)
+const generalizedDraft = ref('')
+/** 生成时的解析示例，让用户直观看到播放时会怎么念 */
+const samples = ref<string[]>([])
+
+// 切换话术时同步草稿与示例，避免把上一条的模板存到这一条
+watch(selectedId, () => {
+  generalizedDraft.value = selected.value?.generalized ?? ''
+  samples.value = []
+})
 
 // 列表变化后（新建/删除/刷新）保证选中项仍然有效
 watch(
@@ -392,6 +498,79 @@ function onPlayError() {
     ElMessage.error('音频播放失败，文件可能已被删除')
   }
   stopPlay()
+}
+
+// ── 编辑话术 ──
+const editVisible = ref(false)
+const editingId = ref<number | null>(null)
+const editingType = ref('text')
+const savingEdit = ref(false)
+const editForm = reactive({ title: '', content: '', tags: [] as string[] })
+
+function openEdit(script: Script) {
+  editingId.value = script.id
+  editingType.value = script.type
+  editForm.title = script.title
+  editForm.content = script.content
+  editForm.tags = [...script.tags]
+  editVisible.value = true
+}
+
+async function handleSaveEdit() {
+  const id = editingId.value
+  if (id === null) return
+  const title = editForm.title.trim()
+  if (!title) return
+  savingEdit.value = true
+  try {
+    // 音频 / 视频话术的 content 是文件路径，不在这里改
+    await updateScript(
+      id,
+      editingType.value === 'text'
+        ? { title, content: editForm.content, tags: editForm.tags }
+        : { title, tags: editForm.tags }
+    )
+    ElMessage.success('话术已保存')
+    editVisible.value = false
+    await store.fetchAll()
+  } catch {
+    // error handled by interceptor
+  } finally {
+    savingEdit.value = false
+  }
+}
+
+// ── AI 泛化 ──
+async function handleGeneralize(script: Script) {
+  generalizing.value = true
+  try {
+    const result = await generalizeScript(script.id)
+    samples.value = result.samples || []
+    generalizedDraft.value = result.script.generalized
+    await store.fetchAll()
+    ElMessage.success('泛化完成，可直接编辑模板后保存')
+  } catch {
+    // error handled by interceptor（未配置 LLM、调用失败等都会在这里提示）
+  } finally {
+    generalizing.value = false
+  }
+}
+
+async function handleSaveGeneralized(script: Script) {
+  const template = generalizedDraft.value.trim()
+  if (!template) return
+  savingGeneralized.value = true
+  try {
+    await updateScript(script.id, { generalized: template })
+    // 模板已改，旧的解析示例不再对应当前内容，清掉避免误导
+    samples.value = []
+    ElMessage.success('泛化模板已保存')
+    await store.fetchAll()
+  } catch {
+    // error handled by interceptor
+  } finally {
+    savingGeneralized.value = false
+  }
 }
 
 async function handleUpload(scriptId: number, file: UploadFile) {
@@ -602,6 +781,61 @@ async function handleUpload(scriptId: number, file: UploadFile) {
   word-break: break-word;
 }
 
+/* ── AI 泛化 ── */
+.generalize-block {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: #fbfcff;
+}
+.generalize-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.generalize-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+/* 模板用等宽字体，{} 与 [] 的分组边界一眼可辨 */
+.generalize-editor :deep(.el-textarea__inner) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.generalize-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.generalize-samples {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.generalize-samples__head {
+  margin-bottom: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.generalize-samples p {
+  margin: 0 0 4px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #3a465e;
+}
+.generalize-samples p::before {
+  content: '· ';
+  color: var(--el-color-primary);
+}
+
 .detail-media {
   display: flex;
   align-items: center;
@@ -615,6 +849,10 @@ async function handleUpload(scriptId: number, file: UploadFile) {
 }
 
 .detail-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--line);

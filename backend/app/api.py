@@ -14,6 +14,7 @@ from sqlalchemy import select, func
 
 from app.database import get_db
 from app.models import Persona, Script, KnowledgeDocument, Voice
+from app.services.script_manager import resolve_template
 from app.schemas import (
     PersonaUpdate, PersonaResponse,
     ScriptCreate, ScriptUpdate, ScriptReorder, ScriptResponse,
@@ -498,6 +499,8 @@ async def update_script(script_id: int, data: ScriptUpdate, db: AsyncSession = D
         script.title = data.title
     if data.content is not None:
         script.content = data.content
+    if data.generalized is not None:
+        script.generalized = data.generalized
     if data.tags is not None:
         script.tags_list = data.tags
     if data.enabled is not None:
@@ -505,6 +508,37 @@ async def update_script(script_id: int, data: ScriptUpdate, db: AsyncSession = D
     await db.commit()
     await db.refresh(script)
     return ScriptResponse(**script.to_dict())
+
+
+@router.post("/api/scripts/{script_id}/generalize", tags=["scripts"])
+async def generalize_script(script_id: int, db: AsyncSession = Depends(get_db)):
+    """AI 泛化：把文字话术改写成变量模板并保存。
+
+    返回若干条解析示例，方便用户直接看到播放时会是什么样子。
+    """
+    result = await db.execute(select(Script).where(Script.id == script_id))
+    script = result.scalar_one_or_none()
+    if script is None:
+        raise HTTPException(status_code=404, detail="Script not found")
+    if script.type != "text":
+        raise HTTPException(status_code=400, detail="仅文字话术支持 AI 泛化")
+    if not script.content.strip():
+        raise HTTPException(status_code=400, detail="话术内容为空，无法泛化")
+
+    template = await _get_llm_service().generalize_script(script.content)
+    if not template:
+        raise HTTPException(status_code=400, detail="LLM 未配置或调用失败，请先在设置中填写 API Key")
+
+    script.generalized = template
+    await db.commit()
+    await db.refresh(script)
+    logger.info(f"Script generalized: [{script.id}] {script.title}")
+
+    return {
+        "code": 0,
+        "script": ScriptResponse(**script.to_dict()),
+        "samples": [resolve_template(template) for _ in range(3)],
+    }
 
 
 @router.delete("/api/scripts/{script_id}", tags=["scripts"])

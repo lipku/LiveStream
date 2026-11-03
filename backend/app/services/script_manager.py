@@ -7,6 +7,7 @@
 ###############################################################################
 
 import random
+import re
 from datetime import datetime
 
 from sqlalchemy import select
@@ -14,6 +15,46 @@ from sqlalchemy import select
 from app.models import AppSettings, Script
 from app.services.play_queue import QueueItem
 from app.utils.logger import logger
+
+# 泛化模板语法：
+#   {句子A/句子B}   → / 分割，随机取一句
+#   [词1|词2|词3]   → | 分割，随机取一个词
+_BRACE_RE = re.compile(r"\{([^{}]*)\}")
+_BRACKET_RE = re.compile(r"\[([^\[\]]*)\]")
+
+
+def _pick_option(options: str, delimiter: str) -> str:
+    """从分组里随机取一项；没有分隔符时原样返回。
+
+    LLM 偶尔会把两种语法的分隔符写反（{A|B} / [A/B]），主分隔符不存在时
+    退回另一种，避免原样把 "A|B" 念出来。
+    """
+    if delimiter not in options:
+        delimiter = "|" if delimiter == "/" else "/"
+    parts = [p.strip() for p in options.split(delimiter)]
+    parts = [p for p in parts if p]
+    if not parts:
+        return ""
+    return random.choice(parts)
+
+
+def resolve_template(text: str) -> str:
+    """把泛化模板解析成一句具体话术；没有分组时原样返回。
+
+    先解析同义词组 []，再解析整句组 {}：括号组可能嵌在整句选项里，
+    先定词再选句，避免整句组按 / 切分时把括号里的 / 一起切开。
+    """
+    if not text:
+        return ""
+
+    def _bracket(match: re.Match) -> str:
+        return _pick_option(match.group(1), "|")
+
+    def _brace(match: re.Match) -> str:
+        return _pick_option(match.group(1), "/")
+
+    resolved = _BRACKET_RE.sub(_bracket, text)
+    return _BRACE_RE.sub(_brace, resolved)
 
 
 class ScriptManager:
@@ -49,9 +90,15 @@ class ScriptManager:
 
             self._seq_last_id = chosen.id
 
+            # 文字话术优先用泛化模板，播放时每次解析出不同说法
+            if chosen.type == "text":
+                content = resolve_template(chosen.generalized or chosen.content)
+            else:
+                content = chosen.file_path or ""
+
             item = QueueItem(
                 type=chosen.type,
-                content=chosen.content if chosen.type == "text" else (chosen.file_path or ""),
+                content=content,
                 source="script",
                 level="low",
                 metadata={"script_id": chosen.id, "title": chosen.title},

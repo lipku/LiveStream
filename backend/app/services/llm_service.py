@@ -306,3 +306,53 @@ class LLMService:
         except Exception as e:
             logger.error(f"Knowledge QA test failed: {e}")
             return ""
+
+    # ── 话术泛化 ──────────────────────────────────────────────────
+
+    _GENERALIZE_PROMPT = """你是直播话术改写助手。把用户给出的直播话术改写成「变量模板」，让每场直播的说法都不一样。
+
+模板语法（两种，可混用）：
+1. {句子A/句子B/句子C} —— 表示整句（或整段）的多个说法，直播时随机选一个。用半角 / 分隔。
+2. [词1|词2|词3] —— 表示同一个词的多个同义表达，直播时随机选一个。用半角 | 分隔。
+
+要求：
+- 至少为每一个自然句提供一个 {句子A/句子B/句子C} 整句候选组，每个组给 2~3 个说法。
+- 句中关键的名词、动词、形容词尽量用 [词1|词2|词3] 做同义变量，每个组给 2~4 个词。
+- 所有候选的意思必须与原文一致，不能改变商品信息、价格、数字、优惠等事实。
+- 保留原文语气（热情、口语化），句子完整，适合语音播报。
+- 不要使用表情符号、引号、序号、解释或任何额外文字。
+- 只输出改写后的模板正文，不要输出「模板：」之类的前缀。
+
+示例输入：
+家人们，今天这款产品真的很划算，赶紧下单吧！
+
+示例输出：
+{家人们/各位朋友/兄弟姐妹们}，{今天/现在/眼下}这款[产品/宝贝/商品]真的[很划算/超值/性价比超高]，[赶紧/马上/抓紧][下单/购买/拍下]吧！"""
+
+    async def generalize_script(self, text: str) -> str:
+        """把话术改写成变量模板，供播放时随机选词。
+
+        返回空串表示未配置 LLM 或调用失败，由调用方决定如何提示。
+        不读写短期记忆，避免污染真实观众的对话上下文。
+        """
+        if self.client is None or not text.strip():
+            return ""
+
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.llm_model,
+                messages=[
+                    {"role": "system", "content": self._GENERALIZE_PROMPT},
+                    {"role": "user", "content": text},
+                ],
+                max_tokens=min(2000, max(400, len(text) * 4)),
+                temperature=0.5,
+            )
+            template = (response.choices[0].message.content or "").strip()
+            # 去掉模型偶尔包上的代码块围栏
+            if template.startswith("```"):
+                template = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", template).strip()
+            return template
+        except Exception as e:
+            logger.error(f"Script generalization failed: {e}")
+            return ""
