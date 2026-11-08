@@ -4,12 +4,46 @@
 <img src="./assets/index.png" align="middle"/>  
 
 ## 后端
+
+推荐使用 [uv](https://docs.astral.sh/uv/) 管理 Python 版本与依赖（默认方案）；如果习惯 conda，也保留了等价的 conda 流程作为备用。依赖清单在 `backend/pyproject.toml`，版本锁定在 `backend/uv.lock`（建议使用最新版 uv，本仓库的 lock 由 uv 0.13 生成）。
+
+### 使用 uv（推荐）
+
 ```bash
+# 安装 uv（已安装可跳过；Windows 见下方说明）
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
 #git clone https://github.com/lipku/LiveStream.git 
-cd livestream-pro
+cd livestream-pro    # 或你 clone 后的仓库目录
+cd backend
+uv sync              # 自动创建 .venv 并按 uv.lock 安装依赖
+uv run python app/main.py
+```
+
+`uv run` 会自动使用 `backend/.venv`，无需手动激活；如需激活可执行 `source .venv/bin/activate`（Windows：`.venv\Scripts\activate`）。
+
+Windows 安装 uv：
+
+```powershell
+powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+依赖变更统一通过 uv 维护，`uv.lock` 与 conda 备用清单 `backend/requirements.txt` 一并更新后提交：
+
+```bash
+uv add <package>
+uv remove <package>
+uv export --format requirements-txt --no-emit-project --no-hashes > requirements.txt
+```
+
+### 使用 conda（备用）
+
+`backend/requirements.txt` 由 `uv.lock` 导出，版本与 uv 方案一致；修改依赖时请按上面的 uv 命令重新生成，不要手工编辑。以下命令在仓库根目录执行（未 clone 时先参考上方 uv 章节）：
+
+```bash
 conda create -n livestream python=3.12
 conda activate livestream
-cd backend 
+cd backend
 pip install -r requirements.txt
 python app/main.py
 ```
