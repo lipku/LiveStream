@@ -41,6 +41,19 @@ const sessionId = ref('')
 let pc: RTCPeerConnection | null = null
 let dc: RTCDataChannel | null = null
 
+// Firefox 在无 STUN 时只会收集 mDNS 主机候选（*.local），远程 LiveTalking 无法与
+// 这些候选建立 ICE 配对，表现为「开始直播」后一直黑屏/未连接。配置 STUN 后
+// 浏览器会额外得到公网 srflx 候选，才能与远程引擎打通。这里选用国内可用的 STUN。
+const ICE_SERVERS: RTCIceServer[] = [
+  {
+    urls: [
+      'stun:stun.miwifi.com:3478',
+      'stun:stun.chat.bilibili.com:3478',
+      'stun:stun.hitv.com:3478',
+    ],
+  },
+]
+
 function handleDataChannelMessage(evt: MessageEvent) {
   let data: any
   try {
@@ -59,17 +72,25 @@ function handleDataChannelMessage(evt: MessageEvent) {
   }
 }
 
-/** 等待 ICE 收集完成，确保 offer 里带上全部候选 */
-function waitIceGathering(pc: RTCPeerConnection): Promise<void> {
+/**
+ * 等待 ICE 收集完成，确保 offer 里带上全部候选。
+ * 带超时兜底：个别网络下 STUN 不可达时 Firefox 可能长时间停留在 gathering，
+ * 不能让「开始直播」一直卡在「正在连接数字人...」。
+ */
+function waitIceGathering(pc: RTCPeerConnection, timeoutMs = 8000): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve()
   return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const finish = () => {
+      pc.removeEventListener('icegatheringstatechange', check)
+      if (timer) clearTimeout(timer)
+      resolve()
+    }
     const check = () => {
-      if (pc.iceGatheringState === 'complete') {
-        pc.removeEventListener('icegatheringstatechange', check)
-        resolve()
-      }
+      if (pc.iceGatheringState === 'complete') finish()
     }
     pc.addEventListener('icegatheringstatechange', check)
+    timer = setTimeout(finish, timeoutMs)
   })
 }
 
@@ -98,7 +119,7 @@ async function start(baseUrl: string, params?: OfferParams): Promise<string> {
 
   starting.value = true
   try {
-    const peer = new RTCPeerConnection()
+    const peer = new RTCPeerConnection({ iceServers: ICE_SERVERS })
     pc = peer
 
     peer.addEventListener('connectionstatechange', () => {
