@@ -1,9 +1,19 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">系统配置</h1>
+    <PageTitle
+      eyebrow="SYSTEM"
+      title="系统配置"
+      description="配置 LiveTalking 引擎地址、大模型与向量服务、以及本地 TTS 合成服务。修改后点「保存配置」生效。"
+    >
+      <template #actions>
+        <el-button @click="handleReset">重置</el-button>
+        <el-button type="warning" :loading="reloading" @click="handleReload">应用并重启服务</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSave">保存配置</el-button>
+      </template>
+    </PageTitle>
 
-    <el-card style="margin-bottom: 20px">
-      <template #header><span>服务连接</span></template>
+    <el-card style="margin-bottom: 14px">
+      <template #header><span><el-icon><Connection /></el-icon> 服务连接</span></template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
         <el-form-item label="LiveTalking URL">
           <el-input v-model="form.livetalking_base_url" placeholder="http://127.0.0.1:8010" />
@@ -12,20 +22,20 @@
           <el-select v-model="form.livetalking_transport" style="width: 100%">
             <el-option label="WebRTC（浏览器直连播放）" value="webrtc" />
             <el-option label="虚拟摄像头（virtualcam）" value="virtualcam" />
-            <el-option label="RTMP 推流" value="rtmp" />
+            <!-- <el-option label="RTMP 推流" value="rtmp" />
             <el-option label="WebRTC 推流（rtcpush）" value="rtcpush" />
-            <el-option label="LiveKit" value="livekit" />
+            <el-option label="LiveKit" value="livekit" /> -->
           </el-select>
-          <span style="color: #999; font-size: 12px">
+          <span style="color: #8390a5; font-size: 11px">
             需与 LiveTalking 启动时的 --transport 一致。非 WebRTC 时浏览器不播放视频
           </span>
         </el-form-item>
       </el-form>
     </el-card>
 
-    <el-card style="margin-bottom: 20px">
+    <el-card style="margin-bottom: 14px">
       <template #header>
-        <span>LLM 配置</span>
+        <span><el-icon><Cpu /></el-icon> LLM 配置</span>
         <el-button size="small" style="float: right" :loading="testingLLM" @click="handleTestLLM">
           测试连接
         </el-button>
@@ -48,12 +58,12 @@
         :closable="false"
         show-icon
       />
-      <div v-else style="color: #999; font-size: 12px">测试使用表单当前填写的内容，无需先保存</div>
+      <div v-else style="color: #8390a5; font-size: 11px">测试使用表单当前填写的内容，无需先保存</div>
     </el-card>
 
-    <el-card style="margin-bottom: 20px">
+    <el-card style="margin-bottom: 14px">
       <template #header>
-        <span>Embedding 配置</span>
+        <span><el-icon><Box /></el-icon> Embedding 配置</span>
         <el-button size="small" style="float: right" :loading="testingEmbedding" @click="handleTestEmbedding">
           测试连接
         </el-button>
@@ -76,12 +86,12 @@
         :closable="false"
         show-icon
       />
-      <div v-else style="color: #999; font-size: 12px">测试使用表单当前填写的内容，无需先保存</div>
+      <div v-else style="color: #8390a5; font-size: 11px">测试使用表单当前填写的内容，无需先保存</div>
     </el-card>
 
-    <el-card style="margin-bottom: 20px">
+    <el-card style="margin-bottom: 14px">
       <template #header>
-        <span>TTS 本地服务</span>
+        <span><el-icon><Microphone /></el-icon> TTS 本地服务</span>
         <el-button size="small" style="float: right" :loading="testingTTS" @click="handleTestTTS">
           测试合成
         </el-button>
@@ -89,7 +99,7 @@
       <el-form :model="form" label-width="160px" style="max-width: 600px">
         <el-form-item label="启用 TTS 本地服务">
           <el-switch v-model="form.tts_enabled" />
-          <span style="margin-left: 12px; color: #999; font-size: 12px">开启后，文本会先合成为音频再进入播放队列</span>
+          <span style="margin-left: 12px; color: #8390a5; font-size: 11px">开启后，文本会先合成为音频再进入播放队列</span>
         </el-form-item>
         <el-form-item label="接口地址">
           <el-input v-model="form.tts_base_url" placeholder="http://127.0.0.1:8080/v1/audio/speech" />
@@ -110,16 +120,11 @@
         :closable="false"
         show-icon
       />
-      <div v-else style="color: #999; font-size: 12px">
+      <div v-else style="color: #8390a5; font-size: 11px">
         测试使用表单当前填写的内容（音色固定用 edgetts），无需先保存。直播使用的音色在「直播控制」页选择
       </div>
     </el-card>
 
-    <el-row>
-      <el-button type="primary" @click="handleSave" :loading="saving">保存配置</el-button>
-      <el-button @click="handleReload" :loading="reloading" type="warning">应用并重启服务</el-button>
-      <el-button @click="handleReset">重置</el-button>
-    </el-row>
   </div>
 </template>
 
@@ -130,6 +135,7 @@ import {
   getSettings, updateSettings, reloadSettings,
   testLLM, testEmbedding, listTtsModels, testTts, type ServiceTestResult,
 } from '@/api/settings'
+import PageTitle from '@/components/layout/PageTitle.vue'
 import { useLivestreamStore } from '@/stores/livestream'
 
 const livestream = useLivestreamStore()

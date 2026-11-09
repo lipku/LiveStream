@@ -10,15 +10,16 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from app.database import get_db
 from app.models import Persona, Script, KnowledgeDocument, Voice
+from app.services.script_manager import resolve_template
 from app.schemas import (
     PersonaUpdate, PersonaResponse,
-    ScriptCreate, ScriptUpdate, ScriptResponse,
+    ScriptCreate, ScriptUpdate, ScriptReorder, ScriptResponse,
     VoiceUpdate, VoiceResponse,
-    KnowledgeCreate, KnowledgeResponse,
+    KnowledgeCreate, KnowledgeResponse, KnowledgeQuery,
     LivestreamStartRequest, LivestreamStatusResponse,
 )
 from app.utils.logger import logger
@@ -363,7 +364,7 @@ async def test_tts(data: dict | None = None, db: AsyncSession = Depends(get_db))
         return {"code": 0, "data": {"ok": False, "message": "未配置 TTS Model，请先点「获取」"}}
 
     # 测试固定用 edgetts 音色，与当前选中的音色无关（不传 voice_ref）
-    body = {"model": model, "input": "你好，这是一次语音合成测试。"} #, "voice": "edgetts"
+    body = {"model": model, "input": "你好，这是一次语音合成测试。", "voice": "edgetts"} 
 
     start = time.perf_counter()
     try:
@@ -445,19 +446,47 @@ async def list_scripts(
         stmt = stmt.where(Script.enabled == True)
     if type_filter:
         stmt = stmt.where(Script.type == type_filter)
-    stmt = stmt.order_by(Script.created_at.desc())
+    # 顺序模式依赖 sort_order 轮转，列表也按同一顺序展示
+    stmt = stmt.order_by(Script.sort_order.asc(), Script.id.asc())
     result = await db.execute(stmt)
     return [ScriptResponse(**s.to_dict()) for s in result.scalars().all()]
 
 
 @router.post("/api/scripts", response_model=ScriptResponse, tags=["scripts"])
 async def create_script(data: ScriptCreate, db: AsyncSession = Depends(get_db)):
-    script = Script(title=data.title, type=data.type, content=data.content, tags_list=data.tags)
+    # 新话术追加到队尾
+    max_order = (await db.execute(select(func.max(Script.sort_order)))).scalar() or 0
+    script = Script(
+        title=data.title,
+        type=data.type,
+        content=data.content,
+        tags_list=data.tags,
+        sort_order=max_order + 1,
+    )
     db.add(script)
     await db.commit()
     await db.refresh(script)
     logger.info(f"Script created: {script.title}")
     return ScriptResponse(**script.to_dict())
+
+
+@router.post("/api/scripts/reorder", tags=["scripts"])
+async def reorder_scripts(data: ScriptReorder, db: AsyncSession = Depends(get_db)):
+    """按传入的 id 顺序重排话术（前端上移/下移后整表提交）"""
+    if len(set(data.ids)) != len(data.ids):
+        raise HTTPException(status_code=422, detail="ids 不能重复")
+
+    result = await db.execute(select(Script))
+    by_id = {s.id: s for s in result.scalars().all()}
+    unknown = [i for i in data.ids if i not in by_id]
+    if unknown:
+        raise HTTPException(status_code=404, detail=f"话术不存在: {unknown}")
+
+    for index, script_id in enumerate(data.ids):
+        by_id[script_id].sort_order = index + 1
+    await db.commit()
+    logger.info(f"Scripts reordered: {data.ids}")
+    return {"code": 0, "msg": "ok"}
 
 
 @router.put("/api/scripts/{script_id}", response_model=ScriptResponse, tags=["scripts"])
@@ -470,6 +499,8 @@ async def update_script(script_id: int, data: ScriptUpdate, db: AsyncSession = D
         script.title = data.title
     if data.content is not None:
         script.content = data.content
+    if data.generalized is not None:
+        script.generalized = data.generalized
     if data.tags is not None:
         script.tags_list = data.tags
     if data.enabled is not None:
@@ -477,6 +508,37 @@ async def update_script(script_id: int, data: ScriptUpdate, db: AsyncSession = D
     await db.commit()
     await db.refresh(script)
     return ScriptResponse(**script.to_dict())
+
+
+@router.post("/api/scripts/{script_id}/generalize", tags=["scripts"])
+async def generalize_script(script_id: int, db: AsyncSession = Depends(get_db)):
+    """AI 泛化：把文字话术改写成变量模板并保存。
+
+    返回若干条解析示例，方便用户直接看到播放时会是什么样子。
+    """
+    result = await db.execute(select(Script).where(Script.id == script_id))
+    script = result.scalar_one_or_none()
+    if script is None:
+        raise HTTPException(status_code=404, detail="Script not found")
+    if script.type != "text":
+        raise HTTPException(status_code=400, detail="仅文字话术支持 AI 泛化")
+    if not script.content.strip():
+        raise HTTPException(status_code=400, detail="话术内容为空，无法泛化")
+
+    template = await _get_llm_service().generalize_script(script.content)
+    if not template:
+        raise HTTPException(status_code=400, detail="LLM 未配置或调用失败，请先在设置中填写 API Key")
+
+    script.generalized = template
+    await db.commit()
+    await db.refresh(script)
+    logger.info(f"Script generalized: [{script.id}] {script.title}")
+
+    return {
+        "code": 0,
+        "script": ScriptResponse(**script.to_dict()),
+        "samples": [resolve_template(template) for _ in range(3)],
+    }
 
 
 @router.delete("/api/scripts/{script_id}", tags=["scripts"])
@@ -767,6 +829,84 @@ async def upload_document(
     return {"code": 0, "id": doc.id, "file_path": filepath, "chunk_count": doc.chunk_count}
 
 
+def _is_managed_doc_file(path: str) -> bool:
+    """上传文件是否在知识库目录下（清空时只删自己管理的文件）"""
+    try:
+        root = os.path.abspath(_settings.knowledge_docs_path)
+        return os.path.commonpath([root, os.path.abspath(path)]) == root
+    except (ValueError, OSError):
+        return False
+
+
+@router.delete("/api/knowledge/documents", tags=["knowledge"])
+async def clear_documents(db: AsyncSession = Depends(get_db)):
+    """清空知识库：删除全部文档记录、上传的文件与向量索引"""
+    result = await db.execute(select(KnowledgeDocument))
+    docs = result.scalars().all()
+
+    removed_files = 0
+    for doc in docs:
+        if doc.file_path and _is_managed_doc_file(doc.file_path) and os.path.exists(doc.file_path):
+            try:
+                os.remove(doc.file_path)
+                removed_files += 1
+            except OSError as e:
+                logger.warning(f"删除知识库文件失败 {doc.file_path}: {e}")
+        await db.delete(doc)
+    await db.commit()
+
+    llm = _get_llm_service()
+    if llm and llm._knowledge_base:
+        await llm._knowledge_base.clear()
+
+    logger.info(f"Knowledge base cleared: {len(docs)} docs, {removed_files} files removed")
+    return {"code": 0, "deleted": len(docs), "removed_files": removed_files}
+
+
+@router.post("/api/knowledge/test", tags=["knowledge"])
+async def test_knowledge_qa(data: KnowledgeQuery):
+    """知识库问答测试：检索相关片段 + 用与直播相同的提示词生成回答（不写记忆）"""
+    llm = _get_llm_service()
+    kb = getattr(llm, "_knowledge_base", None) if llm else None
+
+    if kb is None:
+        return {
+            "code": 0, "query": data.query, "answer": "", "chunks": [],
+            "kb_ready": False, "llm_ready": bool(llm and llm.client),
+            "message": "知识库未初始化，请检查 Embedding 配置后重启服务",
+        }
+
+    hits = await kb.search_with_scores(data.query, k=data.k)
+    chunks = []
+    for doc, distance in hits:
+        meta = doc.metadata or {}
+        chunks.append({
+            "content": doc.page_content,
+            "title": meta.get("title", ""),
+            "doc_id": meta.get("doc_id", ""),
+            "distance": round(float(distance), 4),
+        })
+
+    llm_ready = bool(llm and llm.client)
+    message = ""
+    if not chunks:
+        message = "没有检索到相关片段：知识库为空，或问题与资料内容不相关"
+    elif not llm_ready:
+        message = "未配置 LLM API Key，只能看到检索结果，无法生成回答"
+
+    answer = ""
+    if chunks and llm_ready:
+        kb_context = "\n".join(c["content"] for c in chunks)
+        answer = await llm.answer_with_knowledge(data.query, kb_context)
+        if not answer:
+            message = "调用 LLM 失败，请检查模型配置或网络"
+
+    return {
+        "code": 0, "query": data.query, "answer": answer, "chunks": chunks,
+        "kb_ready": kb.ready, "llm_ready": llm_ready, "message": message,
+    }
+
+
 @router.delete("/api/knowledge/documents/{doc_id}", tags=["knowledge"])
 async def delete_document(doc_id: int, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
@@ -841,6 +981,8 @@ async def start_livestream(req: LivestreamStartRequest):
 
     # 每次队列变更自动广播到前端（put_high/put_low/get_next 内部触发）
     queue.set_on_change(lambda: _broadcast_queue_update(queue))
+    # 新一场直播从播放状态开始（上一场如果停在暂停，不复用）
+    queue.resume()
 
     # 1. 重新加载最新人设（前端可能刚改了 persona）
     async with async_session() as db:
@@ -870,7 +1012,7 @@ async def start_livestream(req: LivestreamStartRequest):
             "item_id": item.id,
             "source": item.source,
             "title": item.metadata.get("title", ""),
-            "content_preview": item.content[:80],
+            "content_preview": item.preview[:80],
         })
 
     async def try_play_next():
@@ -879,6 +1021,11 @@ async def start_livestream(req: LivestreamStartRequest):
             return
         async with _playback_lock:
             while True:
+                # 暂停期间不出队：当前这条播完后停在这里，等「继续」再触发
+                if queue.paused:
+                    logger.info("Playback paused, waiting for resume")
+                    return
+
                 # 阻塞等待队列有数据
                 item = await queue.get_next()
                 if item is None:
@@ -997,6 +1144,36 @@ async def get_queue():
     return await queue.snapshot()
 
 
+@router.post("/api/queue/pause", tags=["queue"])
+async def pause_queue():
+    """暂停队列：当前这条播完后不再播放下一话术"""
+    from app.main import app
+    queue = app.state.play_queue
+    if queue is None or not getattr(app.state, "_livestream_running", False):
+        raise HTTPException(status_code=400, detail="直播未启动")
+    queue.pause()
+    await _broadcast_status({"type": "queue_paused", "paused": True})
+    logger.info("Queue paused by user")
+    return {"code": 0, "msg": "ok", "paused": True}
+
+
+@router.post("/api/queue/resume", tags=["queue"])
+async def resume_queue():
+    """继续队列：立即接着播下一条（暂停期间 playback_ended 被忽略）"""
+    from app.main import app
+    queue = app.state.play_queue
+    if queue is None or not getattr(app.state, "_livestream_running", False):
+        raise HTTPException(status_code=400, detail="直播未启动")
+    queue.resume()
+    await _broadcast_status({"type": "queue_paused", "paused": False})
+    # 暂停时播完的那条已经丢了触发，这里补一次
+    handler = getattr(app.state, "_try_play_next", None)
+    if handler:
+        asyncio.create_task(handler()).add_done_callback(_log_task_exception)
+    logger.info("Queue resumed by user")
+    return {"code": 0, "msg": "ok", "paused": False}
+
+
 @router.post("/api/livestream/stop", tags=["livestream"])
 async def stop_livestream():
     """停止直播"""
@@ -1010,10 +1187,11 @@ async def stop_livestream():
             logger.warning(f"Disconnect collector error: {e}")
         app.state.collector = None
 
-    # 停止队列
+    # 停止队列（残留的暂停状态一并清掉，下一场从播放开始）
     if app.state.play_queue:
         await app.state.play_queue.stop_auto_fill()
         await app.state.play_queue.clear()
+        app.state.play_queue.resume()
 
     # 断开 LiveTalking（保留 session）
     if app.state.lt_client:
@@ -1062,6 +1240,7 @@ async def get_livestream_status():
         session_id=getattr(app.state, '_session_id', ''),
         queue_high_count=queue.high_length if queue else 0,
         queue_low_count=queue.low_length if queue else 0,
+        queue_paused=queue.paused if queue else False,
         danmaku_count=getattr(app.state, '_danmaku_count', 0),
         is_speaking=False,
     )

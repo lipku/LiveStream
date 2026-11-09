@@ -37,8 +37,15 @@ class ScriptCreate(BaseModel):
 class ScriptUpdate(BaseModel):
     title: str | None = Field(None, min_length=1, max_length=200)
     content: str | None = None
+    # AI 泛化模板（用户可编辑后保存）
+    generalized: str | None = None
     tags: list[str] | None = None
     enabled: bool | None = None
+
+
+class ScriptReorder(BaseModel):
+    """按新顺序排列的话术 id 列表（顺序模式按此轮转）"""
+    ids: list[int] = Field(default_factory=list)
 
 
 class ScriptResponse(BaseModel):
@@ -46,9 +53,11 @@ class ScriptResponse(BaseModel):
     title: str
     type: str
     content: str
+    generalized: str = ""
     file_path: str | None = None
     tags: list[str]
     enabled: bool
+    sort_order: int = 0
     play_count: int
     last_used_at: str | None = None
     created_at: str | None = None
@@ -91,6 +100,12 @@ class KnowledgeResponse(BaseModel):
     created_at: str | None = None
 
 
+class KnowledgeQuery(BaseModel):
+    """知识库问答测试请求"""
+    query: str = Field(..., min_length=1, max_length=500)
+    k: int = Field(default=3, ge=1, le=10)
+
+
 # ── Events / Livestream ───────────────────────────────────────────
 
 class DanmakuEvent(BaseModel):
@@ -114,6 +129,7 @@ class LivestreamStatusResponse(BaseModel):
     session_id: str = ""
     queue_high_count: int = 0
     queue_low_count: int = 0
+    queue_paused: bool = False
     danmaku_count: int = 0
     is_speaking: bool = False
 

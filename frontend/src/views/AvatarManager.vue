@@ -1,22 +1,23 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">形象管理</h1>
+    <PageTitle
+      eyebrow="DIGITAL HUMAN"
+      title="形象管理"
+      description="上传形象视频生成数字人。生成任务在 LiveTalking 引擎侧执行，可离开页面稍后回来查看进度。"
+    >
+      <template #actions>
+        <el-button :loading="store.loading" @click="reload(true)">
+          <el-icon><Refresh /></el-icon> 刷新
+        </el-button>
+        <el-button type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon> 新建形象
+        </el-button>
+      </template>
+    </PageTitle>
 
-    <el-card style="margin-bottom: 20px">
-      <el-row align="middle" :gutter="12">
-        <el-col :span="14">
-          <span style="color: #909399; font-size: 13px">
-            数据来自 LiveTalking（{{ livestream.ltBaseUrl }}），共 {{ store.avatars.length }} 个形象
-          </span>
-        </el-col>
-        <el-col :span="10" style="text-align: right">
-          <el-button size="small" :loading="store.loading" @click="reload(true)">刷新</el-button>
-          <el-button type="primary" @click="openCreate">
-            <el-icon><Plus /></el-icon> 新建形象
-          </el-button>
-        </el-col>
-      </el-row>
-    </el-card>
+    <p class="list-meta">
+      数据来自 LiveTalking（{{ livestream.ltBaseUrl }}），共 {{ store.avatars.length }} 个形象
+    </p>
 
     <el-empty
       v-if="!store.loading && !store.avatars.length"
@@ -51,12 +52,18 @@
           <div class="avatar-card__body">
             <div class="avatar-card__title">
               <span class="avatar-card__name">{{ a.name || a.avatar_id }}</span>
-              <el-tag :type="statusType(a.status)" size="small">{{ statusLabel(a.status) }}</el-tag>
+              <span class="status-pill" :class="statusPill(a.status)"><i />{{ statusLabel(a.status) }}</span>
             </div>
             <div class="avatar-card__meta">
               <code>{{ a.avatar_id }}</code>
-              <el-tag v-if="a.model_type" size="small" type="info" effect="plain">
-                {{ a.model_type }}
+              <el-tag
+                v-if="a.model_type"
+                size="small"
+                type="info"
+                effect="plain"
+                :title="a.model_type"
+              >
+                {{ modelLabel(a.model_type) }}
               </el-tag>
             </div>
             <div v-if="progress[a.avatar_id] !== undefined" style="margin-top: 8px">
@@ -95,16 +102,51 @@
           </div>
         </el-form-item>
         <el-form-item label="模型类型" required>
+          <!-- 选项显示用可读名称，提交给后端的是 value（真实模型名） -->
           <el-select v-model="createForm.model_type" style="width: 100%">
-            <el-option v-for="m in MODEL_OPTIONS" :key="m" :label="m" :value="m" />
+            <el-option
+              v-for="m in MODEL_OPTIONS"
+              :key="m.value"
+              :label="m.label"
+              :value="m.value"
+            />
           </el-select>
         </el-form-item>
-        <el-form-item label="图像尺寸">
-          <el-input-number v-model="createForm.img_size" :min="128" :max="1024" :step="64" />
-          <span style="margin-left: 8px; font-size: 12px; color: #909399">
-            切换模型时自动调整：wav2lipls 用 192，其余用 256
-          </span>
-        </el-form-item>
+        <!-- ultralight 专用参数 -->
+        <template v-if="createForm.model_type === 'ultralight'">
+          <el-form-item label="模型权重">
+            <div style="width: 100%">
+              <el-upload
+                ref="checkpointUploadRef"
+                :auto-upload="false"
+                :limit="1"
+                accept=".pth,.pt,.bin"
+                :on-change="onCheckpointChange"
+                :on-remove="onCheckpointRemove"
+                :on-exceed="onCheckpointExceed"
+              >
+                <el-button>
+                  <el-icon><UploadFilled /></el-icon> 选择 checkpoint 文件
+                </el-button>
+                <template #tip>
+                  <div class="el-upload__tip">
+                    模型权重（.pth）
+                  </div>
+                </template>
+              </el-upload>
+            </div>
+          </el-form-item>
+          <el-form-item label="闭嘴模式">
+            <el-switch v-model="createForm.is_silence" />
+            <span style="margin-left: 8px; font-size: 12px; color: #909399">
+              {{
+                createForm.is_silence
+                  ? '视频已是闭嘴帧，直接生成'
+                  : '视频有人说话，先用模型转成闭嘴帧'
+              }}
+            </span>
+          </el-form-item>
+        </template>
         <el-form-item label="形象视频" required>
           <el-upload
             ref="uploadRef"
@@ -144,7 +186,12 @@
         </el-form-item>
         <el-form-item label="模型类型">
           <el-select v-model="editForm.model_type" style="width: 100%">
-            <el-option v-for="m in MODEL_OPTIONS" :key="m" :label="m" :value="m" />
+            <el-option
+              v-for="m in MODEL_OPTIONS"
+              :key="m.value"
+              :label="m.label"
+              :value="m.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="描述">
@@ -164,7 +211,8 @@ import { onActivated, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, genFileId } from 'element-plus'
 import type { UploadFile, UploadInstance, UploadRawFile } from 'element-plus'
-import { Picture, Plus, UploadFilled } from '@element-plus/icons-vue'
+import { Picture, Plus, Refresh, UploadFilled } from '@element-plus/icons-vue'
+import PageTitle from '@/components/layout/PageTitle.vue'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useLivestreamStore } from '@/stores/livestream'
 import {
@@ -182,7 +230,14 @@ const router = useRouter()
 const store = useAvatarsStore()
 const livestream = useLivestreamStore()
 
-const MODEL_OPTIONS = ['wav2lip', 'wav2lipls', 'musetalk', 'dinet', 'ultralight']
+/**
+ * 模型类型选项：label 用于界面展示，value 是发给后端的真实模型名。
+ * 其余模型（wav2lip / musetalk / dinet）暂未开放。
+ */
+const MODEL_OPTIONS = [
+  { value: 'ultralight', label: '高精度单人模型' },
+  { value: 'wav2lipls', label: 'Wav2Lipls' },
+]
 /** 轮询间隔，与 LiveTalking 生成页保持一致 */
 const POLL_INTERVAL = 5000
 /** 连续请求失败多少次后放弃轮询（任务可能已随服务重启消失） */
@@ -191,6 +246,10 @@ const MAX_POLL_FAILURES = 12
 const uploadRef = ref<UploadInstance>()
 const videoFile = ref<File | null>(null)
 
+// ultralight 专用：是否已是闭嘴视频 + 可选上传的视觉模型权重
+const checkpointUploadRef = ref<UploadInstance>()
+const checkpointFile = ref<File | null>(null)
+
 const createVisible = ref(false)
 const creating = ref(false)
 const createForm = reactive({
@@ -198,6 +257,7 @@ const createForm = reactive({
   avatar_id: '',
   model_type: 'wav2lipls',
   img_size: 192,
+  is_silence: true,
   description: '',
 })
 
@@ -222,11 +282,16 @@ function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status
 }
 
-function statusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
-  if (status === 'completed') return 'success'
-  if (status === 'pending' || status === 'running') return 'warning'
+/** 卡片上展示的模型名：已知模型用可读名称，未知模型原样显示 */
+function modelLabel(modelType: string): string {
+  return MODEL_OPTIONS.find((m) => m.value === modelType)?.label ?? modelType
+}
+
+function statusPill(status: string): string {
+  if (status === 'completed') return 'live'
+  if (status === 'pending' || status === 'running') return 'scheduled'
   if (status === 'failed') return 'danger'
-  return 'info'
+  return 'draft'
 }
 
 /** 生成中的形象不能启动会话 */
@@ -354,11 +419,14 @@ onUnmounted(() => {
 function openCreate() {
   createForm.name = ''
   createForm.avatar_id = ''
-  createForm.model_type = 'wav2lipls'
-  createForm.img_size = 192
+  createForm.model_type = 'ultralight'
+  createForm.img_size = 152
+  createForm.is_silence = true
   createForm.description = ''
   videoFile.value = null
+  checkpointFile.value = null
   uploadRef.value?.clearFiles()
+  checkpointUploadRef.value?.clearFiles()
   createVisible.value = true
 }
 
@@ -378,11 +446,31 @@ function onFileExceed(files: File[]) {
   uploadRef.value?.handleStart(file)
 }
 
-/** 生成尺寸随模型切换：wav2lipls 用 192，其余用 256（可再手动调整） */
+function onCheckpointChange(file: UploadFile) {
+  checkpointFile.value = (file.raw as File) || null
+}
+
+function onCheckpointRemove() {
+  checkpointFile.value = null
+}
+
+function onCheckpointExceed(files: File[]) {
+  checkpointUploadRef.value?.clearFiles()
+  const file = files[0] as UploadRawFile
+  file.uid = genFileId()
+  checkpointUploadRef.value?.handleStart(file)
+}
+
+/** 生成尺寸由模型决定，不暴露给用户修改：wav2lipls 用 192，ultralight 用 152，其余用 256 */
 watch(
   () => createForm.model_type,
   (modelType) => {
-    createForm.img_size = modelType === 'wav2lipls' ? 192 : 256
+    createForm.img_size = modelType === 'wav2lipls' ? 192 : modelType === 'ultralight' ? 152 : 256
+    // 切走 ultralight 时清空权重文件，避免误带
+    if (modelType !== 'ultralight') {
+      checkpointFile.value = null
+      checkpointUploadRef.value?.clearFiles()
+    }
   }
 )
 
@@ -401,6 +489,10 @@ async function submitCreate() {
     form.append('model', createForm.model_type)
     form.append('avatar_id', avatarId)
     form.append('img_size', String(createForm.img_size))
+    if (createForm.model_type === 'ultralight') {
+      form.append('is_silence', String(createForm.is_silence))
+      if (checkpointFile.value) form.append('checkpoint_file', checkpointFile.value)
+    }
     form.append('video_file', videoFile.value)
 
     const taskId = await createAvatarTask(livestream.ltBaseUrl, form)
@@ -481,6 +573,12 @@ function handleUse(a: AdminAvatar) {
 </script>
 
 <style scoped>
+.list-meta {
+  margin: 0 0 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .avatar-card__thumb {
   display: block;
   width: 100%;
@@ -495,7 +593,7 @@ function handleUse(a: AdminAvatar) {
   width: 100%;
   height: 100%;
   aspect-ratio: 1 / 1;
-  color: #c0c4cc;
+  color: #c2cad9;
   background: #f5f7fa;
 }
 
@@ -511,9 +609,9 @@ function handleUse(a: AdminAvatar) {
 }
 
 .avatar-card__name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -524,16 +622,20 @@ function handleUse(a: AdminAvatar) {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  font-size: 12px;
-  color: #909399;
+  font-size: 11px;
+  color: var(--muted);
+}
+.avatar-card__meta code {
+  font-size: 10px;
+  color: var(--muted);
 }
 
 .avatar-card__desc {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.6;
-  color: #606266;
-  min-height: 38px;
+  color: #55617a;
+  min-height: 35px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -541,7 +643,7 @@ function handleUse(a: AdminAvatar) {
 }
 
 .avatar-card__desc--empty {
-  color: #c0c4cc;
+  color: #b6bfcc;
 }
 
 .avatar-card__actions {
@@ -549,7 +651,7 @@ function handleUse(a: AdminAvatar) {
   align-items: center;
   gap: 4px;
   padding: 8px 12px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
 }
 
 .avatar-card__actions .el-button + .el-button {

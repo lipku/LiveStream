@@ -1,158 +1,197 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">直播控制面板</h1>
-
-    <!-- 形象管理 / 动作编排页「使用」跳转带来的预选 -->
-    <el-alert v-if="preset.avatar" type="info" style="margin-bottom: 16px" @close="clearPreset">
-      <template #title>
-        已预选形象 <code>{{ preset.avatar }}</code>
-        <template v-if="preset.model"> · 模型 {{ preset.model }}</template>
-        <template v-if="presetSwitchable"> · {{ presetSwitchable }} 个可切换形象</template>
-        <span style="color: #909399">
-          （<template v-if="store.useWebrtc">开始直播时生效</template>
-          <template v-else>仅在 WebRTC 输出方式下生效</template>）
+    <PageTitle
+      eyebrow="LIVE CONTROL ROOM"
+      title="直播控制"
+      description="选择形象、平台与音色，连接数字人画面，集中完成开播前配置与开播后的互动观察。"
+    >
+      <template #actions>
+        <span class="status-pill" :class="store.running ? 'live' : 'draft'">
+          <i />{{ store.running ? '直播中' : '未开播' }}
         </span>
       </template>
-    </el-alert>
+    </PageTitle>
 
-    <!-- 控制按钮 -->
-    <el-card style="margin-bottom: 20px">
-      <el-row :gutter="16" align="middle">
-        <!-- 平台 -->
-        <el-col :span="4">
-          <el-select v-model="platform" :disabled="store.running" size="default" style="width: 100%">
-            <el-option label="抖音" value="douyin" />
-            <el-option label="视频号" value="wxlive" />
-            <el-option label="B站" value="bilibili" />
-            <el-option label="TikTok" value="tiktok" />
-            <el-option label="淘宝" value="taobao" />
-          </el-select>
-        </el-col>
-        <!-- 房间号（B 站需要）；TikTok 需要用户名 unique_id -->
-        <el-col v-if="needRoomId" :span="4">
-          <el-input
-            v-model="roomId"
-            :placeholder="platform === 'tiktok' ? 'TikTok 用户名' : '房间号'"
-            size="default"
-            :disabled="store.running"
-          />
-        </el-col>
-        <!-- 音色（启用 TTS 本地服务时才显示；合成时用选中的音色） -->
-        <el-col v-if="ttsEnabled" :span="4">
-          <el-select
-            v-model="voiceChoice"
-            placeholder="选择音色"
-            size="default"
-            style="width: 100%"
-            :loading="voicesStore.loading"
-            :disabled="savingVoice"
-            @change="handleVoiceChange"
-          >
-            <el-option label="服务端默认音色" value="default" />
-            <el-option v-for="v in voicesStore.voices" :key="v.id" :label="v.name" :value="v.id" />
-          </el-select>
-        </el-col>
-        <!-- 控制按钮 -->
-        <el-col :span="5">
-          <el-button
-            v-if="!store.running"
-            type="success"
-            :disabled="!canStart"
-            :loading="connecting"
-            @click="handleStart"
-          >
-            <el-icon><VideoPlay /></el-icon> 开始直播
-          </el-button>
-          <el-button v-else type="danger" @click="handleStop">
-            <el-icon><VideoPause /></el-icon> 停止直播
-          </el-button>
-        </el-col>
-        <el-col :span="hintSpan">
-          <span style="color: #909399; font-size: 13px">
+    <div class="runtime-layout">
+      <!-- ── 主列：开播配置 + 画面 + 弹幕测试 ── -->
+      <div class="runtime-main">
+        <section class="panel control-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>开播配置</h2>
+              <p>形象、平台、音色与输出方式</p>
+            </div>
+            <span class="status-pill" :class="store.running ? 'live' : 'draft'">
+              <i />{{ store.running ? '运行中' : '待开播' }}
+            </span>
+          </div>
+
+          <div class="control-grid">
+            <!-- 数字人形象 / 动作编排：两者共用一个下拉，开播前随 offer 下发 -->
+            <div v-if="store.useWebrtc" class="field">
+              <span class="field-label">数字人形象</span>
+              <el-select
+                v-model="avatarChoice"
+                style="width: 100%"
+                :disabled="store.running"
+                :loading="avatarsStore.loading || multiavatarStore.loading"
+              >
+                <el-option label="服务端默认形象" value="default" />
+                <el-option-group v-if="usableAvatars.length" label="形象">
+                  <el-option
+                    v-for="a in usableAvatars"
+                    :key="a.avatar_id"
+                    :label="a.name ? `${a.name}（${a.avatar_id}）` : a.avatar_id"
+                    :value="`avatar:${a.avatar_id}`"
+                  />
+                </el-option-group>
+                <el-option-group v-if="multiavatarStore.actions.length" label="动作编排">
+                  <el-option
+                    v-for="act in multiavatarStore.actions"
+                    :key="act.id"
+                    :label="`${act.name} · ${act.multiavatar_config.length} 个可切换`"
+                    :value="`action:${act.id}`"
+                  />
+                </el-option-group>
+              </el-select>
+            </div>
+
+            <div class="field">
+              <span class="field-label">直播平台</span>
+              <el-select v-model="platform" :disabled="store.running" style="width: 100%">
+                <el-option label="抖音" value="douyin" />
+                <el-option label="视频号" value="wxlive" />
+                <el-option label="B站" value="bilibili" />
+                <el-option label="TikTok" value="tiktok" />
+                <el-option label="淘宝" value="taobao" />
+              </el-select>
+            </div>
+
+            <!-- 房间号（B 站需要）；TikTok 需要用户名 unique_id -->
+            <div v-if="needRoomId" class="field">
+              <span class="field-label">{{ platform === 'tiktok' ? 'TikTok 用户名' : '房间号' }}</span>
+              <el-input
+                v-model="roomId"
+                :placeholder="platform === 'tiktok' ? '请输入用户名' : '请输入房间号'"
+                :disabled="store.running"
+              />
+            </div>
+
+            <!-- 音色（启用 TTS 本地服务时才显示；合成时用选中的音色） -->
+            <div v-if="ttsEnabled" class="field">
+              <span class="field-label">数字人音色</span>
+              <el-select
+                v-model="voiceChoice"
+                placeholder="选择音色"
+                style="width: 100%"
+                :loading="voicesStore.loading"
+                :disabled="savingVoice"
+                @change="handleVoiceChange"
+              >
+                <el-option label="服务端默认音色" value="default" />
+                <el-option v-for="v in voicesStore.voices" :key="v.id" :label="v.name" :value="v.id" />
+              </el-select>
+            </div>
+
+            <div class="field field--action">
+              <span class="field-label">&nbsp;</span>
+              <el-button
+                v-if="!store.running"
+                type="primary"
+                style="width: 100%"
+                :disabled="!canStart"
+                :loading="connecting"
+                @click="handleStart"
+              >
+                <el-icon><VideoPlay /></el-icon> 开始直播
+              </el-button>
+              <el-button v-else type="danger" style="width: 100%" @click="handleStop">
+                <el-icon><VideoPause /></el-icon> 停止直播
+              </el-button>
+            </div>
+          </div>
+
+          <p class="control-hint">
             <template v-if="store.useWebrtc">
               数字人视频由本机直连 LiveTalking（{{ store.ltBaseUrl }}）建立 WebRTC 连接
             </template>
             <template v-else>
               输出方式为 {{ store.ltTransport }}：浏览器不播放视频，画面由 LiveTalking 输出到{{ transportTarget }}
             </template>
+          </p>
+        </section>
+
+        <!-- 数字人画面 + 字幕（仅 webrtc 模式浏览器可播放） -->
+        <AvatarPlayer
+          v-if="store.useWebrtc"
+          ref="playerRef"
+          :preview-src="previewThumbUrl"
+          :preview-caption="previewCaption"
+        />
+
+        <!-- 模拟弹幕测试 -->
+        <section v-if="store.running" class="panel mock-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>弹幕测试</h2>
+              <p>向当前直播间注入一条模拟互动事件</p>
+            </div>
+          </div>
+          <div class="mock-grid">
+            <el-select v-model="mockType" style="width: 100%">
+              <el-option label="弹幕" value="danmaku" />
+              <el-option label="礼物" value="gift" />
+              <el-option label="关注" value="follow" />
+            </el-select>
+            <el-input v-model="mockSender" placeholder="发送者" />
+            <el-input v-model="mockContent" placeholder="内容" @keyup.enter="sendMock" />
+            <el-button type="primary" :loading="mockSending" @click="sendMock">发送</el-button>
+          </div>
+          <div class="mock-quick">
+            <span class="quick-label">快捷：</span>
+            <el-button size="small" @click="quickMock('danmaku', '观众A', '主播好厉害！')">弹幕</el-button>
+            <el-button size="small" @click="quickMock('danmaku', '观众B', '今天天气怎么样')">知识问答</el-button>
+            <el-button size="small" type="warning" @click="quickMock('gift', '大佬', '火箭 x1')">礼物</el-button>
+            <el-button size="small" type="success" @click="quickMock('follow', '新粉丝', '')">关注</el-button>
+          </div>
+        </section>
+
+        <!-- 运行状态条 -->
+        <div class="status-strip">
+          <span class="status-pill" :class="store.running ? 'live' : 'draft'">
+            <i />{{ store.running ? '直播中' : '已停止' }}
           </span>
-        </el-col>
-      </el-row>
-    </el-card>
+          <span v-if="store.running" class="status-detail">
+            房间 {{ store.roomId }}
+            <template v-if="store.useWebrtc"> · Session {{ store.sessionId?.slice(0, 12) }}…</template>
+            <template v-else> · 输出 {{ store.ltTransport }}</template>
+            · 弹幕数 {{ store.danmakuCount }}
+          </span>
+          <span v-if="speaking" class="status-pill scheduled"><i />数字人说话中</span>
+        </div>
+      </div>
 
-    <!-- 数字人画面 + 字幕（仅 webrtc 模式浏览器可播放） -->
-    <div v-if="store.useWebrtc" style="margin-bottom: 20px">
-      <AvatarPlayer ref="playerRef" />
-    </div>
-
-    <!-- 模拟弹幕测试 -->
-    <el-card v-if="store.running" style="margin-bottom: 20px">
-      <template #header>
-        <span><el-icon><Tools /></el-icon> 弹幕测试</span>
-      </template>
-      <el-row :gutter="8" align="middle">
-        <el-col :span="4">
-          <el-select v-model="mockType" size="small" style="width: 100%">
-            <el-option label="弹幕" value="danmaku" />
-            <el-option label="礼物" value="gift" />
-            <el-option label="关注" value="follow" />
-          </el-select>
-        </el-col>
-        <el-col :span="3">
-          <el-input v-model="mockSender" size="small" placeholder="发送者" />
-        </el-col>
-        <el-col :span="6">
-          <el-input v-model="mockContent" size="small" placeholder="内容" @keyup.enter="sendMock" />
-        </el-col>
-        <el-col :span="2">
-          <el-button size="small" type="primary" @click="sendMock" :loading="mockSending">发送</el-button>
-        </el-col>
-        <el-col :span="9">
-          <el-button size="small" @click="quickMock('danmaku', '观众A', '主播好厉害！')">弹幕</el-button>
-          <el-button size="small" @click="quickMock('danmaku', '观众B', '今天天气怎么样')">知识问答</el-button>
-          <el-button size="small" @click="quickMock('gift', '大佬', '火箭 x1')" type="warning">礼物</el-button>
-          <el-button size="small" @click="quickMock('follow', '新粉丝', '')" type="success">关注</el-button>
-        </el-col>
-      </el-row>
-    </el-card>
-
-    <el-row :gutter="16">
-      <!-- 弹幕流 -->
-      <el-col :span="14">
+      <!-- ── 侧列：弹幕流 + 播放队列 ── -->
+      <aside class="runtime-side">
         <LiveChat />
-      </el-col>
-      <!-- 队列状态 -->
-      <el-col :span="10">
         <QueueStatus />
-      </el-col>
-    </el-row>
-
-    <!-- 状态栏 -->
-    <div style="margin-top: 16px; color: #909399; font-size: 13px">
-      <el-tag :type="store.running ? 'success' : 'info'" size="small">
-        {{ store.running ? '直播中' : '已停止' }}
-      </el-tag>
-      <span v-if="store.running" style="margin-left: 12px">
-        房间: {{ store.roomId }} |
-        <template v-if="store.useWebrtc">Session: {{ store.sessionId?.slice(0, 12) }}... |</template>
-        <template v-else>输出: {{ store.ltTransport }} |</template>
-        弹幕数: {{ store.danmakuCount }}
-      </span>
-      <el-tag v-if="speaking" type="warning" size="small" style="margin-left: 12px">
-        数字人说话中
-      </el-tag>
+      </aside>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onActivated, watch } from 'vue'
-import { useRoute, onBeforeRouteLeave } from 'vue-router'
+import { useRoute, onBeforeRouteLeave, type LocationQuery } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useLivestreamStore } from '@/stores/livestream'
 import { useQueueStore } from '@/stores/queue'
 import { useVoicesStore } from '@/stores/voices'
+import { useAvatarsStore } from '@/stores/avatars'
+import { useMultiavatarStore } from '@/stores/multiavatar'
 import { getSettings, setTtsVoice } from '@/api/settings'
+import { avatarThumbnailUrl } from '@/api/admin'
+import PageTitle from '@/components/layout/PageTitle.vue'
 import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
 import AvatarPlayer from '@/components/dashboard/AvatarPlayer.vue'
@@ -163,12 +202,14 @@ const route = useRoute()
 const store = useLivestreamStore()
 const queueStore = useQueueStore()
 const voicesStore = useVoicesStore()
+const avatarsStore = useAvatarsStore()
+const multiavatarStore = useMultiavatarStore()
 const playerRef = ref<InstanceType<typeof AvatarPlayer>>()
 const roomId = ref('')
 const platform = ref('douyin')
 const connecting = ref(false)
 
-/** B 站 / TikTok 多一个房间号（用户名）输入框，控件和提示列宽都受它影响 */
+/** B 站 / TikTok 多一个房间号（用户名）输入框 */
 const needRoomId = computed(() => platform.value === 'bilibili' || platform.value === 'tiktok')
 
 // ── TTS 音色选择 ──
@@ -179,11 +220,6 @@ const selectedVoiceId = ref<number | null>(null)
 /** 下拉框的值：'default' 或音色 id（用字符串哨兵，避免 el-select 把 null 当成未选择） */
 const voiceChoice = ref<number | 'default'>('default')
 const savingVoice = ref(false)
-
-/** 提示文案列宽：24 减去平台(4)、房间号(4)、音色(4)、按钮(5) 占掉的列 */
-const hintSpan = computed(
-  () => 15 - (needRoomId.value ? 4 : 0) - (ttsEnabled.value ? 4 : 0)
-)
 
 async function loadTtsConfig() {
   try {
@@ -218,39 +254,101 @@ async function handleVoiceChange(val: number | 'default') {
   }
 }
 
-/** 形象管理 / 动作编排页「使用」跳转带来的预选参数，开始直播时随 offer 下发 */
-const preset = ref<OfferParams>({})
+// ── 数字人形象 / 动作编排 ────────────────────────────────────
+// 单形象和动作编排共用一个下拉，值编码成字符串：'default' | 'avatar:<id>' | 'action:<id>'
+const DEFAULT_CHOICE = 'default'
+const avatarChoice = ref<string>(DEFAULT_CHOICE)
+/** query 里带来的 model，作为形象列表没拉到时的兜底（否则 offer 会少一个参数） */
+const routeModel = ref('')
 
-watch(
-  () => route.query,
-  (q) => {
-    const avatar = typeof q.avatar === 'string' ? q.avatar : ''
-    preset.value = avatar
-      ? {
-          avatar,
-          model: typeof q.model === 'string' ? q.model : undefined,
-          multiavatar_config:
-            typeof q.multiavatar_config === 'string' ? q.multiavatar_config : undefined,
-        }
-      : {}
-  },
-  { immediate: true }
+/** 生成中（pending/running）的形象还起不了会话，判断和形象管理页的 canUse 一致 */
+const usableAvatars = computed(() =>
+  avatarsStore.avatars.filter((a) => a.status !== 'pending' && a.status !== 'running')
 )
 
-/** 预选的 multiavatar_config 里可切换形象的个数，仅用于提示 */
-const presetSwitchable = computed(() => {
-  const raw = preset.value.multiavatar_config
-  if (!raw) return 0
-  try {
-    const list = JSON.parse(raw)
-    return Array.isArray(list) ? list.length : 0
-  } catch {
-    return 0
+/** 下拉选择推导出的 offer 参数；只在 WebRTC 模式下随 offer 下发给 LiveTalking */
+const offerPreset = computed<OfferParams>(() => {
+  if (avatarChoice.value.startsWith('action:')) {
+    const id = Number(avatarChoice.value.slice('action:'.length))
+    const action = multiavatarStore.actions.find((a) => a.id === id)
+    if (action) {
+      const model = avatarsStore.modelTypeOf(action.avatar_id) || routeModel.value
+      return {
+        avatar: action.avatar_id,
+        ...(model ? { model } : {}),
+        ...(action.multiavatar_config.length
+          ? { multiavatar_config: JSON.stringify(action.multiavatar_config) }
+          : {}),
+      }
+    }
+  } else if (avatarChoice.value.startsWith('avatar:')) {
+    const avatarId = avatarChoice.value.slice('avatar:'.length)
+    const model = avatarsStore.modelTypeOf(avatarId) || routeModel.value
+    return { avatar: avatarId, ...(model ? { model } : {}) }
   }
+  return {}
 })
 
-function clearPreset() {
-  preset.value = {}
+/** 当前选择对应的形象 id：动作编排取它的主形象 */
+const previewAvatarId = computed(() => {
+  const v = avatarChoice.value
+  if (v.startsWith('action:')) {
+    const id = Number(v.slice('action:'.length))
+    return multiavatarStore.actions.find((a) => a.id === id)?.avatar_id ?? ''
+  }
+  return v.startsWith('avatar:') ? v.slice('avatar:'.length) : ''
+})
+
+/** 预览区垫场用的缩略图；没选具体形象时为空，预览区维持原占位样式 */
+const previewThumbUrl = computed(() =>
+  previewAvatarId.value ? avatarThumbnailUrl(store.ltBaseUrl, previewAvatarId.value) : ''
+)
+
+/** 缩略图下方的说明文字 */
+const previewCaption = computed(() => {
+  const v = avatarChoice.value
+  if (v.startsWith('action:')) {
+    const id = Number(v.slice('action:'.length))
+    const action = multiavatarStore.actions.find((a) => a.id === id)
+    return action ? `预选动作编排 · ${action.name}` : ''
+  }
+  if (v.startsWith('avatar:')) {
+    const id = previewAvatarId.value
+    return `预选形象 · ${avatarsStore.nameOf(id) || id}`
+  }
+  return ''
+})
+
+/**
+ * 把「形象管理 / 动作编排」页「使用」跳转带来的 query 预填进下拉。
+ *
+ * 动作编排按 multiavatar_config 反查：两个页面的 JSON 同源，字符串必然一致；
+ * 反查不到时退化成只预选主形象，而不是把用户挡在「已选但看不到」的状态里。
+ */
+function applyRouteQuery(q: LocationQuery) {
+  const avatar = typeof q.avatar === 'string' ? q.avatar : ''
+  if (!avatar) return
+
+  routeModel.value = typeof q.model === 'string' ? q.model : ''
+  const config = typeof q.multiavatar_config === 'string' ? q.multiavatar_config : ''
+  if (config) {
+    const hit = multiavatarStore.actions.find(
+      (a) => JSON.stringify(a.multiavatar_config) === config
+    )
+    if (hit) {
+      avatarChoice.value = `action:${hit.id}`
+      return
+    }
+  }
+
+  // 形象不在可选项里（已被删、或列表没拉起来）就不预选：
+  // el-select 找不到匹配项时会把内部编码原样显示出来，宁可退回默认并说清楚
+  if (usableAvatars.value.some((a) => a.avatar_id === avatar)) {
+    avatarChoice.value = `avatar:${avatar}`
+  } else {
+    avatarChoice.value = DEFAULT_CHOICE
+    ElMessage.warning(`形象 ${avatar} 不在可用列表中，请重新选择`)
+  }
 }
 
 const mockType = ref('danmaku')
@@ -293,11 +391,21 @@ const speaking = computed(() =>
 )
 
 // 视图被 keep-alive 缓存，用 onActivated 而非 onMounted，切回来时能拿到设置页刚改的地址
-onActivated(() => {
+onActivated(async () => {
   store.fetchStatus()
-  store.fetchLtBaseUrl()
+  // 要等地址回来才知道输出方式，useWebrtc 才准
+  await store.fetchLtBaseUrl()
   loadTtsConfig()
+
+  // 形象 / 动作编排下拉的数据源；非 WebRTC 时下拉隐藏，不用白拉
+  if (store.useWebrtc) {
+    await Promise.allSettled([avatarsStore.fetchAll(), multiavatarStore.fetchAll()])
+    applyRouteQuery(route.query)
+  }
 })
+
+// 已经停在直播页时，再从形象管理 / 动作编排点「使用」也会换 query，这里跟上
+watch(() => route.query, applyRouteQuery)
 
 async function handleStart() {
   connecting.value = true
@@ -307,7 +415,7 @@ async function handleStart() {
     let sessionId = ''
     if (store.useWebrtc) {
       if (!playerRef.value) throw new Error('数字人播放器未就绪')
-      sessionId = await playerRef.value.start(store.ltBaseUrl, preset.value)
+      sessionId = await playerRef.value.start(store.ltBaseUrl, offerPreset.value)
     }
     await store.startLive(roomId.value, sessionId, platform.value)
     queueStore.startPolling()
@@ -358,3 +466,101 @@ onBeforeRouteLeave(async () => {
   return true
 })
 </script>
+
+<style scoped>
+.runtime-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 14px;
+  align-items: start;
+}
+
+.runtime-main,
+.runtime-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* ── 开播配置 ── */
+.control-panel {
+  padding: 18px;
+}
+
+.control-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.field-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.field--action {
+  min-width: 140px;
+}
+
+.control-hint {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+/* ── 弹幕测试 ── */
+/* 与开播配置面板同样的内边距，四周留白对齐 */
+.mock-panel {
+  padding: 18px;
+}
+.mock-grid {
+  display: grid;
+  grid-template-columns: 110px 140px minmax(0, 1fr) 80px;
+  gap: 12px;
+}
+.mock-quick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+/* 间距交给 flex gap，去掉 el-button 的默认相邻外边距 */
+.mock-quick .el-button + .el-button {
+  margin-left: 0;
+}
+.quick-label {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ── 运行状态条 ── */
+.status-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 2px 2px 0;
+}
+.status-detail {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+@media (max-width: 1280px) {
+  .runtime-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+</style>

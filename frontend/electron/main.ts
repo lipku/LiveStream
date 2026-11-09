@@ -19,8 +19,17 @@ function createWindow() {
     },
   })
 
-  // 外部链接在浏览器打开
+  // 外部链接在浏览器打开；数字人预览弹窗是同源 about:blank，交给 Electron 自己开窗
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (!url || url === 'about:blank' || (isDev && url.startsWith(isDev))) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          autoHideMenuBar: true,
+          backgroundColor: '#080d1a',
+        },
+      }
+    }
     shell.openExternal(url)
     return { action: 'deny' }
   })

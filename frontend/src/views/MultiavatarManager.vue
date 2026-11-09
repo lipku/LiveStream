@@ -1,22 +1,21 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">动作编排</h1>
+    <PageTitle
+      eyebrow="MOTION ORCHESTRATION"
+      title="动作编排"
+      description="一条编排对应一个 multiavatar_config（实时切换形象列表）。直播中可通过切换指令在主形象与可切换动作之间实时切换。"
+    >
+      <template #actions>
+        <el-button :loading="store.loading" @click="reload(true)">
+          <el-icon><Refresh /></el-icon> 刷新
+        </el-button>
+        <el-button type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon> 新建编排
+        </el-button>
+      </template>
+    </PageTitle>
 
-    <el-card style="margin-bottom: 20px">
-      <el-row align="middle" :gutter="12">
-        <el-col :span="14">
-          <span style="color: #909399; font-size: 13px">
-            一条编排对应一个 multiavatar_config（实时切换形象列表），共 {{ store.actions.length }} 条
-          </span>
-        </el-col>
-        <el-col :span="10" style="text-align: right">
-          <el-button size="small" :loading="store.loading" @click="reload(true)">刷新</el-button>
-          <el-button type="primary" @click="openCreate">
-            <el-icon><Plus /></el-icon> 新建编排
-          </el-button>
-        </el-col>
-      </el-row>
-    </el-card>
+    <p class="list-meta">共 {{ store.actions.length }} 条动作编排</p>
 
     <el-empty
       v-if="!store.loading && !store.actions.length"
@@ -188,7 +187,8 @@
 import { onActivated, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Picture, Plus } from '@element-plus/icons-vue'
+import { Picture, Plus, Refresh } from '@element-plus/icons-vue'
+import PageTitle from '@/components/layout/PageTitle.vue'
 import { useMultiavatarStore } from '@/stores/multiavatar'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useLivestreamStore } from '@/stores/livestream'
@@ -358,6 +358,12 @@ function handleUse(action: MultiavatarAction) {
 </script>
 
 <style scoped>
+.list-meta {
+  margin: 0 0 14px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .action-card__thumb {
   display: block;
   width: 100%;
@@ -372,7 +378,7 @@ function handleUse(action: MultiavatarAction) {
   width: 100%;
   height: 100%;
   aspect-ratio: 1 / 1;
-  color: #c0c4cc;
+  color: #c2cad9;
   background: #f5f7fa;
 }
 
@@ -388,9 +394,9 @@ function handleUse(action: MultiavatarAction) {
 }
 
 .action-card__name {
-  font-size: 14px;
-  font-weight: 600;
-  color: #303133;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -401,8 +407,12 @@ function handleUse(action: MultiavatarAction) {
   align-items: center;
   gap: 6px;
   margin-top: 6px;
-  font-size: 12px;
-  color: #909399;
+  font-size: 11px;
+  color: var(--muted);
+}
+.action-card__meta code {
+  font-size: 10px;
+  color: var(--muted);
 }
 
 .action-card__chips {
@@ -415,9 +425,9 @@ function handleUse(action: MultiavatarAction) {
 
 .action-card__desc {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.6;
-  color: #606266;
+  color: #55617a;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -429,7 +439,7 @@ function handleUse(action: MultiavatarAction) {
   align-items: center;
   gap: 4px;
   padding: 8px 12px;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid var(--line);
 }
 
 .action-card__actions .el-button + .el-button {

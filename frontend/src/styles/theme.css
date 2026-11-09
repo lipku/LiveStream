@@ -1,0 +1,264 @@
+/* 全局设计令牌与主题
+ *
+ * 配色、字号、圆角全部对齐 zhibo/demo 原型。这里做两件事：
+ *   1. 定义原型的一套自定义属性（--blue / --ink / --line ...），组件样式直接引用；
+ *   2. 覆盖 Element Plus 的 --el-* 变量，让现成的 el-card / el-button / el-table
+ *      等组件不改模板就跟着换肤。
+ * 本文件必须在 element-plus/dist/index.css 之后引入（见 main.ts）。
+ */
+
+:root {
+  /* ── 原型令牌 ── */
+  --blue: #415cf5;
+  --blue-dark: #3448dc;
+  --ink: #182338;
+  --muted: #8390a5;
+  --line: #e9edf4;
+  --surface: #fff;
+  --bg: #f5f7fb;
+  --shadow: 0 8px 26px rgba(30, 55, 110, 0.055);
+
+  /* 派生：淡色底 + 同色系深字，用于标签、状态胶囊 */
+  --blue-soft: #eef1ff;
+  --blue-ink: #4159ed;
+  --green: #189b77;
+  --green-soft: #eaf8f2;
+  --amber: #cf8a20;
+  --amber-soft: #fff6e8;
+  --red: #ef233c;
+  --red-soft: #fff0f1;
+  --slate-soft: #f0f2f6;
+  --stage: #172033;
+
+  --radius-lg: 12px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+
+  --sidebar-w: 238px;
+  --topbar-h: 62px;
+
+  /* ── Element Plus 主色系 ── */
+  --el-color-primary: #415cf5;
+  --el-color-primary-light-3: #7a8df8;
+  --el-color-primary-light-5: #a0aefa;
+  --el-color-primary-light-7: #c6cefc;
+  --el-color-primary-light-8: #d9defd;
+  --el-color-primary-light-9: #eceffd;
+  --el-color-primary-dark-2: #3448dc;
+
+  /* ── 语义色 ── */
+  --el-color-success: #189b77;
+  --el-color-success-light-3: #5db9a0;
+  --el-color-success-light-5: #8ccdbb;
+  --el-color-success-light-7: #bae1d6;
+  --el-color-success-light-8: #d1ebe4;
+  --el-color-success-light-9: #e8f5f1;
+  --el-color-success-dark-2: #137c5f;
+
+  --el-color-warning: #cf8a20;
+  --el-color-warning-light-3: #ddad63;
+  --el-color-warning-light-5: #e7c490;
+  --el-color-warning-light-7: #f0dcbc;
+  --el-color-warning-light-8: #f5e8d2;
+  --el-color-warning-light-9: #faf3e9;
+  --el-color-warning-dark-2: #a66e1a;
+
+  --el-color-danger: #ef233c;
+  --el-color-danger-light-3: #f46577;
+  --el-color-danger-light-5: #f7919e;
+  --el-color-danger-light-7: #fabdc5;
+  --el-color-danger-light-8: #fcd3d8;
+  --el-color-danger-light-9: #fde9ec;
+  --el-color-danger-dark-2: #bf1c30;
+
+  --el-color-error: #ef233c;
+  --el-color-info: #8390a5;
+  --el-color-info-light-3: #a8b1c0;
+  --el-color-info-light-5: #c1c8d2;
+  --el-color-info-light-7: #dadee4;
+  --el-color-info-light-8: #e6e9ee;
+  --el-color-info-light-9: #f0f2f6;
+  --el-color-info-dark-2: #697386;
+
+  /* ── 文本 ── */
+  --el-text-color-primary: #182338;
+  --el-text-color-regular: #3a465e;
+  --el-text-color-secondary: #8390a5;
+  --el-text-color-placeholder: #99a4b4;
+  --el-text-color-disabled: #b6bfcc;
+
+  /* ── 边框与底色 ── */
+  --el-border-color: #e9edf4;
+  --el-border-color-light: #e9edf4;
+  --el-border-color-lighter: #eef2f8;
+  --el-border-color-extra-light: #f4f7fb;
+  --el-border-color-hover: #c6cefc;
+  --el-fill-color-blank: #fff;
+  --el-fill-color-light: #f5f7fb;
+  --el-fill-color-lighter: #f8fafd;
+  --el-bg-color: #fff;
+  --el-bg-color-page: #f5f7fb;
+  --el-bg-color-overlay: #fff;
+
+  /* ── 圆角 / 阴影 / 紧凑字号 ── */
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-border-radius-round: 999px;
+  --el-box-shadow: 0 12px 32px rgba(30, 55, 110, 0.1);
+  --el-box-shadow-light: var(--shadow);
+  --el-box-shadow-lighter: var(--shadow);
+  --el-font-size-base: 13px;
+  --el-font-size-small: 12px;
+  --el-font-size-extra-small: 11px;
+  --el-font-size-medium: 14px;
+  --el-font-size-large: 16px;
+  --el-component-size: 34px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 38px;
+
+  --el-card-border-color: var(--line);
+  --el-card-border-radius: 12px;
+  --el-card-padding: 18px;
+  --el-table-border-color: var(--line);
+  --el-table-header-bg-color: #f8fafd;
+  --el-table-header-text-color: var(--muted);
+  --el-table-row-hover-bg-color: #f8fafd;
+  --el-dialog-border-radius: 14px;
+  --el-dialog-padding-primary: 20px;
+  --el-menu-item-height: 36px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* 紧凑滚动条，避免默认粗条打断密集排版 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #d7dde8;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #c2cad9;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ── 共享排版工具类 ── */
+
+/* 页面小标题：原型里每个页头/面板标题上方的那行大写字距文字 */
+.eyebrow {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1.3px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* 通用白色面板，替代原型里的 .panel */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.panel-heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.panel-heading p {
+  margin: 3px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* 状态胶囊：直播中 / 待开播 / 草稿 / 已连接 等 */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.status-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.status-pill.live {
+  color: var(--green);
+  background: var(--green-soft);
+}
+.status-pill.scheduled {
+  color: var(--amber);
+  background: var(--amber-soft);
+}
+.status-pill.draft {
+  color: var(--muted);
+  background: var(--slate-soft);
+}
+.status-pill.danger {
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+/* Element Plus 细节微调：默认卡片头太重，压一压更贴近原型 */
+.el-card__header {
+  padding: 14px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.el-card__body {
+  padding: 16px 18px;
+}
+
+.el-dialog__title {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+/* 表格：原型是密集行 + 浅灰表头 */
+.el-table th.el-table__cell {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+.el-table .el-table__cell {
+  padding: 8px 0;
+  font-size: 12px;
+}

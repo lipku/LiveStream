@@ -1,60 +1,69 @@
 <template>
   <div>
-    <h1 style="margin: 0 0 20px 0; font-size: 22px">音色管理</h1>
-
-    <el-card>
-      <template #header>
-        <span><el-icon><Microphone /></el-icon> 音色列表</span>
-        <el-button size="small" type="primary" style="float: right" @click="openCreate">
-          添加音色
-        </el-button>
-        <el-button size="small" style="float: right; margin-right: 8px" @click="store.fetchAll()" :loading="store.loading">
-          刷新
+    <PageTitle
+      eyebrow="VOICE LIBRARY"
+      title="音色管理"
+      description="上传参考音频建立专属音色，直播时在控制台选择后即可用于语音合成。"
+    >
+      <template #actions>
+        <el-button type="primary" @click="openCreate">
+          <el-icon><Plus /></el-icon> 添加音色
         </el-button>
       </template>
+    </PageTitle>
 
-      <div v-loading="store.loading">
-        <el-empty v-if="!store.voices.length" description="还没有音色，点击右上角「添加音色」" />
+    <section class="panel">
+      <div class="panel-heading">
+        <div>
+          <h2>我的音色</h2>
+          <p>共 {{ store.voices.length }} 个音色 · 仅支持 wav 参考音频</p>
+        </div>
+        <el-button size="small" :loading="store.loading" @click="store.fetchAll()">刷新</el-button>
+      </div>
+
+      <div v-loading="store.loading" class="voice-body">
+        <el-empty
+          v-if="!store.loading && !store.voices.length"
+          description="还没有音色，点击右上角「添加音色」"
+          :image-size="80"
+        />
+
         <div v-else class="voice-grid">
-          <el-card v-for="v in store.voices" :key="v.id" shadow="hover">
-            <template #header>
-              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
-                <span style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                  {{ v.name }}
-                </span>
-                <el-tag :type="v.file_path ? 'success' : 'info'" size="small" style="flex: none">
-                  {{ v.file_path ? '已上传' : '无音频' }}
-                </el-tag>
+          <div
+            v-for="v in store.voices"
+            :key="v.id"
+            class="voice-row"
+            :class="{ playing: playingId === v.id }"
+          >
+            <button
+              class="voice-play"
+              :disabled="!v.file_path"
+              :title="v.file_path ? '试听' : '无音频文件'"
+              @click="handlePlay(v)"
+            >
+              <el-icon :size="14">
+                <component :is="playingId === v.id ? 'VideoPause' : 'VideoPlay'" />
+              </el-icon>
+            </button>
+
+            <div class="voice-main">
+              <div class="voice-title">
+                <b>{{ v.name }}</b>
+                <span v-if="!v.file_path" class="voice-badge muted">无音频</span>
+                <span v-else-if="v.ref_text" class="voice-badge">含参考文本</span>
               </div>
-            </template>
-
-            <div class="voice-field">
-              <span class="voice-label">描述</span>
-              <div class="voice-value">{{ v.description || '-' }}</div>
-            </div>
-            <div class="voice-field">
-              <span class="voice-label">参考文本</span>
-              <div class="voice-value">{{ v.ref_text || '-' }}</div>
+              <p class="voice-desc">{{ v.description || '暂无描述' }}</p>
+              <p v-if="v.ref_text" class="voice-ref">参考文本：{{ v.ref_text }}</p>
             </div>
 
-            <div style="margin-top: 12px; display: flex; align-items: center">
-              <!-- 试听（文件由后端 /api/voices/{id}/file 提供） -->
-              <el-button
-                size="small"
-                type="primary"
-                text
-                :disabled="!v.file_path"
-                @click="handlePlay(v)"
-              >
-                {{ playingId === v.id ? '停止' : '试听' }}
-              </el-button>
+            <div class="voice-actions">
               <el-button size="small" text @click="openEdit(v)">编辑</el-button>
               <el-button size="small" type="danger" text @click="handleDelete(v.id)">删除</el-button>
             </div>
-          </el-card>
+          </div>
         </div>
       </div>
-    </el-card>
+    </section>
 
     <!-- 新增 / 编辑音色 -->
     <el-dialog v-model="dialogVisible" :title="editingId === null ? '添加音色' : '编辑音色'" width="480px">
@@ -83,7 +92,7 @@
           >
             <el-button type="primary" plain>选择音频文件</el-button>
           </el-upload>
-          <div style="color: #909399; font-size: 12px; line-height: 1.6">
+          <div style="color: #8390a5; font-size: 11px; line-height: 1.6">
             仅支持 wav 格式（音色克隆的参考音频）
           </div>
         </el-form-item>
@@ -105,6 +114,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { useVoicesStore } from '@/stores/voices'
 import { createVoice, deleteVoice, updateVoice, voiceFileUrl } from '@/api/voices'
+import PageTitle from '@/components/layout/PageTitle.vue'
 import type { Voice } from '@/types'
 
 const store = useVoicesStore()
@@ -246,33 +256,114 @@ function onPlayError() {
 </script>
 
 <style scoped>
+.panel {
+  padding: 18px;
+}
+
+.voice-body {
+  min-height: 140px;
+}
+
 .voice-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 16px;
-}
-
-.voice-field {
-  display: flex;
+  grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
   gap: 8px;
-  margin-bottom: 8px;
-  font-size: 13px;
-  line-height: 1.5;
 }
 
-.voice-label {
+.voice-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  transition: border-color 0.12s, background 0.12s;
+}
+.voice-row:hover {
+  border-color: var(--el-color-primary-light-7);
+  background: #fafbff;
+}
+.voice-row.playing {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--blue-soft);
+}
+
+/* 圆形播放键，对应原型声音列表里的试听按钮 */
+.voice-play {
   flex: none;
-  color: #909399;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--blue);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.voice-play:hover:not(:disabled) {
+  background: var(--blue-soft);
+  border-color: var(--el-color-primary-light-5);
+}
+.voice-play:disabled {
+  color: #c2cad9;
+  cursor: not-allowed;
 }
 
-.voice-value {
-  color: #606266;
-  white-space: pre-wrap;
-  word-break: break-word;
-  /* 收起过长内容，保持卡片高度一致；完整内容可在「编辑」里查看 */
+.voice-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.voice-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.voice-title b {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.voice-badge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--blue-soft);
+  color: var(--blue-ink);
+  font-size: 9px;
+  font-weight: 600;
+}
+.voice-badge.muted {
+  background: var(--slate-soft);
+  color: var(--muted);
+}
+
+.voice-desc {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.55;
   display: -webkit-box;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.voice-ref {
+  margin: 4px 0 0;
+  font-size: 10px;
+  color: #99a4b4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
 }
 </style>

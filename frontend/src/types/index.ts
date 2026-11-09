@@ -15,9 +15,13 @@ export interface Script {
   title: string
   type: 'text' | 'audio' | 'video'
   content: string
+  /** AI 泛化模板：{} 内 / 分割整句、[] 内 | 分割同义词；空串表示未泛化 */
+  generalized: string
   file_path: string | null
   tags: string[]
   enabled: boolean
+  /** 播放顺序：顺序模式下按此升序轮转 */
+  sort_order: number
   play_count: number
   last_used_at: string | null
   created_at: string | null
@@ -45,6 +49,25 @@ export interface KnowledgeDoc {
   file_path: string | null
   chunk_count: number
   created_at: string | null
+}
+
+/** 知识库问答测试命中片段：distance 越小越相关 */
+export interface KnowledgeQAChunk {
+  content: string
+  title: string
+  doc_id: string
+  distance: number
+}
+
+export interface KnowledgeQAResult {
+  query: string
+  /** 数字人的回答（LLM 未配置或调用失败时为空） */
+  answer: string
+  chunks: KnowledgeQAChunk[]
+  kb_ready: boolean
+  llm_ready: boolean
+  /** 后端给出的提示：索引为空 / 未配置 Key / 调用失败等 */
+  message: string
 }
 
 // ── Danmaku ──
@@ -89,6 +112,8 @@ export interface LivestreamStatus {
   session_id: string
   queue_high_count: number
   queue_low_count: number
+  /** 队列是否已暂停（暂停后播完当前这条就不再出队） */
+  queue_paused: boolean
   danmaku_count: number
   is_speaking: boolean
 }

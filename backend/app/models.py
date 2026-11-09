@@ -64,9 +64,13 @@ class Script(Base):
     title: Mapped[str] = mapped_column(String(200), default="")
     type: Mapped[str] = mapped_column(String(20), default="text")
     content: Mapped[str] = mapped_column(Text, default="")
+    # AI 泛化模板：{} 内 / 分割整句、[] 内 | 分割同义词；为空表示未泛化
+    generalized: Mapped[str] = mapped_column(Text, default="")
     file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     tags: Mapped[str] = mapped_column(Text, default="[]")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 播放顺序：顺序模式按此升序轮转；随机模式也用它作为列表展示顺序
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
     play_count: Mapped[int] = mapped_column(Integer, default=0)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -88,9 +92,11 @@ class Script(Base):
             "title": self.title,
             "type": self.type,
             "content": self.content,
+            "generalized": self.generalized or "",
             "file_path": self.file_path,
             "tags": self.tags_list,
             "enabled": self.enabled,
+            "sort_order": self.sort_order,
             "play_count": self.play_count,
             "last_used_at": self.last_used_at.isoformat() if self.last_used_at else None,
             "created_at": self.created_at.isoformat() if self.created_at else None,
@@ -125,6 +131,11 @@ class AppSettings(Base):
     # 选中音色的 id（voice 表）：合成时以其音频作为克隆参考；为空则用服务端默认音色
     tts_voice_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
+    # 话术补位播放方式：
+    #   sequential — 按 sort_order 顺序轮转
+    #   random     — 加权随机（优先少播过的，避免短期重复）
+    script_play_mode: Mapped[str] = mapped_column(String(10), default="random")
+
     def to_dict(self) -> dict:
         return {c.name: getattr(self, c.name) for c in self.__table__.columns
                 if c.name not in ('id',)}
@@ -143,6 +154,7 @@ class AppSettings(Base):
             "tts_enabled": False,
             "tts_base_url": "http://127.0.0.1:8080/v1/audio/speech",
             "tts_model": "",
+            "script_play_mode": "random",
             # tts_voice_id 不在此列：它由直播界面的音色选择单独维护，
             # 放进来会被「保存配置」用旧值覆盖。
         }

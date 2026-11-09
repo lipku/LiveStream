@@ -27,6 +27,15 @@ class QueueItem:
     level: str = "low"       # "high" | "low"
     metadata: dict = field(default_factory=dict)  # {sender, original_message, script_id, ...}
 
+    @property
+    def preview(self) -> str:
+        """队列展示用的正文。
+
+        TTS 把 text 转成 audio 后 content 变成了音频路径，正文被挪到
+        metadata["original_text"]；展示时应优先取原文，避免列表里冒出一串文件路径。
+        """
+        return self.metadata.get("original_text") or self.content
+
 
 class PlayQueue:
     """线程安全的双 deque 优先播放队列"""
@@ -41,6 +50,8 @@ class PlayQueue:
         self._min_size = 2
         self._fill_interval = 3.0
         self._running = False
+        # 暂停出队：当前这条播完后不再送下一条，直到 resume()
+        self._paused = False
         self._on_change: Optional[callable] = None  # 队列变更回调
 
     def set_on_change(self, callback):
@@ -58,36 +69,49 @@ class PlayQueue:
 
     # ── 入队 ──────────────────────────────────────────────────────
 
-    async def put_high(self, item: QueueItem):
-        """高优先级入队（追加到高优队尾，同优先级 FIFO）"""
+    async def put_high(self, item: QueueItem) -> bool:
+        """高优先级入队（追加到高优队尾，同优先级 FIFO）。合成失败不入队，返回 False。"""
         item.level = "high"
-        await self._maybe_tts(item)
+        if not await self._maybe_tts(item):
+            return False
         async with self._lock:
             self._high.append(item)
         logger.info(f"Queue put_high: [{item.source}] {item.content[:50]}... (high={len(self._high)}, low={len(self._low)})")
         await self._notify_change()
+        return True
 
-    async def put_low(self, item: QueueItem):
-        """低优先级入队（追加到低优队尾，同优先级 FIFO）"""
+    async def put_low(self, item: QueueItem) -> bool:
+        """低优先级入队（追加到低优队尾，同优先级 FIFO）。合成失败不入队，返回 False。"""
         item.level = "low"
-        await self._maybe_tts(item)
+        if not await self._maybe_tts(item):
+            return False
         async with self._lock:
             self._low.append(item)
         logger.info(f"Queue put_low: [{item.source}] {item.content[:50]}... (high={len(self._high)}, low={len(self._low)})")
         await self._notify_change()
+        return True
 
-    async def _maybe_tts(self, item: QueueItem):
+    async def _maybe_tts(self, item: QueueItem) -> bool:
         """若启用 TTS 本地服务且 item 为 text，则调用 TTS 接口转为音频路径。
 
-        在加锁前执行，避免阻塞队列其它操作；失败则保持原 text 项不变。
+        在加锁前执行，避免阻塞队列其它操作。
+        返回 False 表示合成失败，调用方直接跳过该项、不加入队列；
+        TTS 未启用时保持原 text 项不变，交给 LiveTalking 侧处理。
         """
         if item.type != "text" or not self._tts:
-            return
+            return True
+        if not getattr(self._tts, "enabled", True):
+            return True
         path = await self._tts.synthesize(item.content)
-        if path:
-            item.metadata["original_text"] = item.content
-            item.type = "audio"
-            item.content = path
+        if not path:
+            logger.warning(
+                f"TTS 合成失败，跳过队列项: [{item.source}] {item.content[:50]}"
+            )
+            return False
+        item.metadata["original_text"] = item.content
+        item.type = "audio"
+        item.content = path
+        return True
 
     # ── 出队 ──────────────────────────────────────────────────────
 
@@ -104,6 +128,22 @@ class PlayQueue:
         if item:
             await self._notify_change()
         return item
+
+    # ── 暂停 / 继续 ───────────────────────────────────────────────
+
+    @property
+    def paused(self) -> bool:
+        return self._paused
+
+    def pause(self):
+        """暂停出队：正在播的这条不受影响，播完后不再送下一条"""
+        self._paused = True
+        logger.info("PlayQueue paused")
+
+    def resume(self):
+        """恢复出队"""
+        self._paused = False
+        logger.info("PlayQueue resumed")
 
     # ── 队列信息 ──────────────────────────────────────────────────
 
@@ -135,7 +175,7 @@ class PlayQueue:
             "type": item.type,
             "source": item.source,
             "title": item.metadata.get("title", ""),
-            "content_preview": item.content[:80],
+            "content_preview": item.preview[:80],
             "level": item.level,
         }
 
@@ -172,7 +212,7 @@ class PlayQueue:
         while self._running:
             try:
                 if self.low_length < self._min_size and self._script_manager:
-                    script_item = await self._script_manager.random_pick()
+                    script_item = await self._script_manager.pick()
                     if script_item:
                         await self.put_low(script_item)
             except Exception as e:

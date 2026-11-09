@@ -1,33 +1,30 @@
 <template>
-  <el-card>
-    <template #header>
-      <span><el-icon><ChatLineSquare /></el-icon> 实时弹幕流</span>
-      <el-tag size="small" style="margin-left: 8px" :type="store.running ? 'success' : 'info'">
-        {{ store.running ? '接收中' : '未连接' }}
-      </el-tag>
-    </template>
-    <div ref="scrollRef" style="height: 400px; overflow-y: auto; padding: 8px">
-      <div v-if="events.length === 0" style="color: #999; text-align: center; padding-top: 180px">
-        暂无弹幕消息
+  <section class="panel live-chat">
+    <div class="panel-heading chat-head">
+      <div>
+        <h2>实时弹幕流</h2>
+        <p>评论、礼物、关注与大模型回复</p>
       </div>
+      <span class="status-pill" :class="store.running ? 'live' : 'draft'">
+        <i />{{ store.running ? '接收中' : '未连接' }}
+      </span>
+    </div>
+
+    <div ref="scrollRef" class="chat-body">
+      <el-empty v-if="events.length === 0" description="暂无弹幕消息" :image-size="60" />
       <div
         v-for="(evt, i) in events"
         :key="i"
-        :style="{ padding: '4px 0', borderBottom: '1px solid #f0f0f0', fontSize: '13px' }"
+        class="chat-item"
+        :class="{ 'chat-item--reply': evt.type === 'reply' }"
       >
-        <el-tag :type="tagType(evt.type)" size="small" style="margin-right: 6px">
-          {{ tagLabel(evt.type) }}
-        </el-tag>
-        <span :style="{ color: evt.type === 'reply' ? '#67c23a' : '#409eff', marginRight: '6px' }">
-          {{ evt.sender }}
-        </span>
-        <span v-if="evt.type === 'reply' && evt.reply_to" style="color: #c0c4cc; margin-right: 6px">
-          @{{ evt.reply_to }}
-        </span>
-        <span>{{ evt.content }}</span>
+        <span class="chat-tag" :class="`chat-tag--${evt.type}`">{{ tagLabel(evt.type) }}</span>
+        <span class="chat-sender">{{ evt.sender }}</span>
+        <span v-if="evt.type === 'reply' && evt.reply_to" class="chat-reply-to">@{{ evt.reply_to }}</span>
+        <span class="chat-content">{{ evt.content }}</span>
       </div>
     </div>
-  </el-card>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -39,13 +36,6 @@ import type { DanmakuEvent } from '@/types'
 const store = useLivestreamStore()
 const events = ref<DanmakuEvent[]>([])
 const scrollRef = ref<HTMLElement>()
-
-function tagType(type: string): string {
-  const map: Record<string, string> = {
-    danmaku: '', gift: 'danger', follow: 'success', enter: 'info', reply: 'success',
-  }
-  return map[type] || ''
-}
 
 function tagLabel(type: string): string {
   const map: Record<string, string> = {
@@ -93,3 +83,74 @@ onUnmounted(() => {
   wsClient.off('reply', handleMessage)
 })
 </script>
+
+<style scoped>
+.live-chat {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-head {
+  margin-bottom: 12px;
+}
+
+.chat-body {
+  height: 420px;
+  overflow-y: auto;
+  /* 内层滚动留一点负边距，滚动条不挤压内容 */
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+
+.chat-item {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink);
+  word-break: break-word;
+}
+.chat-item:last-child {
+  border-bottom: none;
+}
+
+.chat-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--slate-soft);
+  vertical-align: 1px;
+}
+.chat-tag--gift {
+  color: var(--red);
+  background: var(--red-soft);
+}
+.chat-tag--follow,
+.chat-tag--reply {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.chat-sender {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--blue-ink);
+}
+.chat-item--reply .chat-sender {
+  color: var(--green);
+}
+
+.chat-reply-to {
+  margin-right: 6px;
+  color: var(--muted);
+}
+
+.chat-content {
+  color: #3a465e;
+}
+</style>
