@@ -2,7 +2,7 @@
 #  API Routes — 所有 REST + WebSocket 路由
 ###############################################################################
 
-import os, uuid, json, asyncio, time
+import os, re, uuid, json, asyncio, time
 
 import httpx
 from datetime import datetime
@@ -26,6 +26,8 @@ from app.utils.logger import logger
 
 router = APIRouter()
 UPLOAD_DIR = "data/uploads"
+# 音频话术可导入的扩展名（前端 ScriptManager.vue 的过滤白名单保持一致）
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".webm", ".opus"}
 
 # ═══════════════════════════════════════════════════════════════════
 #  Persona
@@ -435,6 +437,18 @@ async def set_tts_voice(data: dict, db: AsyncSession = Depends(get_db)):
 #  Scripts
 # ═══════════════════════════════════════════════════════════════════
 
+def _audio_title(filename: str) -> str:
+    """从上传文件名生成话术标题：去掉目录与扩展名，截断到模型上限。"""
+    base = (filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    stem = os.path.splitext(base)[0].strip()
+    return stem[:200]
+
+
+def _natural_key(text: str) -> list:
+    """自然排序 key：文件名的数字段按数值比较（01 < 2 < 10）。"""
+    return [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", text)]
+
+
 @router.get("/api/scripts", response_model=list[ScriptResponse], tags=["scripts"])
 async def list_scripts(
     enabled_only: bool = False,
@@ -610,6 +624,96 @@ async def upload_file(
     await db.commit()
     await db.refresh(script)
     return {"code": 0, "file_path": script.file_path}
+
+
+@router.post("/api/scripts/import-audio", tags=["scripts"])
+async def import_audio_scripts(
+    files: list[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """批量导入音频话术：标题取文件名（去扩展名），按文件名自然排序追加到末尾。
+
+    单个文件失败（格式不支持 / 空文件）只跳过该文件，不影响同批其他文件；
+    文件先落盘、再建话术，避免出现「有话术行但没有音频文件」的脏数据。
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="请选择要导入的音频文件")
+
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    max_order = (await db.execute(select(func.max(Script.sort_order)))).scalar() or 0
+
+    imported = 0
+    saved_paths: list[str] = []
+    failed: list[dict] = []
+
+    # 前端已按文件名排序；这里再排一次，保证直接调用接口时顺序也稳定
+    for upload in sorted(files, key=lambda f: _natural_key(_audio_title(f.filename or ""))):
+        raw_name = upload.filename or ""
+        base = raw_name.replace("\\", "/").rsplit("/", 1)[-1]
+        ext = os.path.splitext(base)[1].lower()
+        title = _audio_title(raw_name)
+
+        if ext not in AUDIO_EXTS:
+            failed.append({"file": raw_name or "（未命名）", "reason": "不支持的音频格式"})
+            await upload.close()
+            continue
+        if not title:
+            failed.append({"file": raw_name, "reason": "文件名为空"})
+            await upload.close()
+            continue
+
+        try:
+            content = await upload.read()
+        except Exception as exc:
+            logger.warning(f"Failed to read imported audio {raw_name!r}: {exc}")
+            failed.append({"file": raw_name, "reason": "读取文件失败"})
+            await upload.close()
+            continue
+        await upload.close()
+
+        if not content:
+            failed.append({"file": raw_name, "reason": "空文件"})
+            continue
+
+        local_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}{ext}")
+        try:
+            with open(local_path, "wb") as f:
+                f.write(content)
+        except OSError as exc:
+            logger.warning(f"Failed to save imported audio {raw_name!r}: {exc}")
+            try:
+                os.remove(local_path)  # 清掉可能写了一半的文件
+            except OSError:
+                pass
+            failed.append({"file": raw_name, "reason": "保存文件失败"})
+            continue
+
+        imported += 1
+        saved_paths.append(local_path)
+        db.add(Script(
+            title=title,
+            type="audio",
+            content="",
+            tags_list=[],
+            file_path=local_path,
+            sort_order=max_order + imported,
+        ))
+
+    try:
+        await db.commit()
+    except Exception as exc:
+        # 批量入库失败：回滚并清掉已落盘的文件，避免留下孤儿文件
+        await db.rollback()
+        for path in saved_paths:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        logger.error(f"Batch audio import commit failed: {exc}")
+        raise HTTPException(status_code=500, detail="批量导入失败，请重试")
+
+    logger.info(f"Imported {imported} audio scripts, skipped {len(failed)}")
+    return {"code": 0, "total": len(files), "imported": imported, "failed": failed}
 
 
 @router.get("/api/scripts/{script_id}/file", tags=["scripts"])

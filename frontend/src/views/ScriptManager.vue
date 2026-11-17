@@ -6,6 +6,9 @@
       description="管理直播话术、音频与视频素材，直播时按队列自动补位播放。"
     >
       <template #actions>
+        <el-button :loading="importing" :disabled="importing" @click="openFolderPicker">
+          <el-icon><FolderOpened /></el-icon> 批量导入音频
+        </el-button>
         <el-button type="primary" @click="createVisible = true">
           <el-icon><Plus /></el-icon> 新建话术
         </el-button>
@@ -255,6 +258,29 @@
       </template>
     </el-dialog>
 
+    <!-- 批量导入音频：隐藏的文件夹选择框（webkitdirectory 在脚本里设置） -->
+    <input
+      ref="folderInput"
+      type="file"
+      class="folder-input"
+      multiple
+      accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.webm,.opus,audio/*"
+      @change="onFolderPicked"
+    />
+
+    <!-- 批量导入进度 -->
+    <el-dialog
+      v-model="importVisible"
+      title="正在导入音频"
+      width="420px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :show-close="false"
+    >
+      <el-progress :percentage="importProgress" :stroke-width="10" />
+      <p class="detail-hint import-hint">{{ importStatusText }}</p>
+    </el-dialog>
+
     <!-- 试听用的音频元素，全列表共用一个 -->
     <audio ref="audioEl" @ended="playingId = null" @error="onPlayError" />
   </div>
@@ -264,17 +290,19 @@
 import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
-import { Edit, MagicStick, Rank } from '@element-plus/icons-vue'
+import { Edit, FolderOpened, MagicStick, Rank } from '@element-plus/icons-vue'
 import { useScriptsStore } from '@/stores/scripts'
 import {
   deleteScript,
   generalizeScript,
+  importAudioScripts,
   reorderScripts,
   scriptFileUrl,
   toggleScript,
   updateScript,
   uploadFile,
 } from '@/api/scripts'
+import type { ImportAudioFailure } from '@/api/scripts'
 import { getSettings, updateSettings } from '@/api/settings'
 import type { Script } from '@/types'
 import PageTitle from '@/components/layout/PageTitle.vue'
@@ -288,6 +316,109 @@ const audioEl = ref<HTMLAudioElement>()
 const playingId = ref<number | null>(null)
 /** 列表中选中的话术 id */
 const selectedId = ref<number | null>(null)
+
+// ── 音频文件夹批量导入 ──
+/** 与后端 AUDIO_EXTS 保持一致 */
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'webm', 'opus'])
+const folderInput = ref<HTMLInputElement>()
+const importing = ref(false)
+const importVisible = ref(false)
+const importProgress = ref(0)
+const importStatusText = computed(() =>
+  importProgress.value >= 99
+    ? '服务器正在创建话术，请稍候…'
+    : '正在上传音频文件，请稍候…'
+)
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+/** 自然排序：01 < 2 < 10；中文文件名走 zh-CN 排序 */
+function naturalCompare(a: string, b: string): number {
+  const numeric = a.localeCompare(b, 'zh-CN', { numeric: true })
+  return numeric !== 0 ? numeric : a.localeCompare(b, 'zh-CN')
+}
+
+function openFolderPicker() {
+  if (importing.value) return
+  const input = folderInput.value
+  if (!input) return
+  input.webkitdirectory = true // 非标准属性：Chromium / Electron 支持
+  input.value = '' // 允许再次选择同一个文件夹
+  input.click()
+}
+
+async function onFolderPicked(event: Event) {
+  const input = event.target as HTMLInputElement
+  // 先快照再清空，否则 FileList 会随 value 一起失效
+  const all = Array.from(input.files ?? [])
+  input.value = ''
+  if (importing.value || !all.length) return // 取消选择通常不触发 change
+
+  const audio = all.filter((f) => AUDIO_EXTS.has(extensionOf(f.name)))
+  const skipped = all.length - audio.length
+  if (!audio.length) {
+    ElMessage.warning('所选文件夹中没有支持的音频文件')
+    return
+  }
+
+  audio.sort(
+    (a, b) =>
+      naturalCompare(a.name, b.name) ||
+      naturalCompare(a.webkitRelativePath, b.webkitRelativePath),
+  )
+
+  importing.value = true
+  importVisible.value = true
+  importProgress.value = 0
+  let imported = 0
+  const failures: ImportAudioFailure[] = []
+  let networkError = false
+
+  try {
+    const result = await importAudioScripts(audio, (percent) => {
+      importProgress.value = percent
+    })
+    imported = result.imported
+    failures.push(...result.failed)
+    importProgress.value = 100
+  } catch {
+    // 拦截器已提示网络/超时；服务端可能已提交部分数据，刷新后以列表为准
+    networkError = true
+  } finally {
+    importing.value = false
+    importVisible.value = false
+    importProgress.value = 0
+    try {
+      await store.fetchAll()
+    } catch {
+      // 列表刷新失败不影响导入结果提示，拦截器已提示错误
+    }
+  }
+
+  if (networkError) {
+    ElMessage.warning(`网络中断或超时，列表已刷新；已确认导入 ${imported} 个`)
+    return
+  }
+  if (!failures.length) {
+    const skipHint = skipped ? `（已忽略 ${skipped} 个非音频文件）` : ''
+    ElMessage.success(`已导入 ${imported} 个音频话术${skipHint}`)
+    return
+  }
+
+  const detail = failures
+    .slice(0, 5)
+    .map((f) => `${f.file}（${f.reason}）`)
+    .join('；')
+  const more = failures.length > 5 ? ` 等 ${failures.length} 个` : ''
+  ElMessageBox.alert(
+    `成功导入 ${imported} 个，${failures.length} 个失败：${detail}${more}`,
+    '部分文件未导入',
+    { type: 'warning', confirmButtonText: '知道了' },
+  ).catch(() => {})
+}
 
 /** 补位播放方式：下次自动补位时后端按此取话术 */
 const playMode = ref<'sequential' | 'random'>('random')
@@ -846,6 +977,14 @@ async function handleUpload(scriptId: number, file: UploadFile) {
 .detail-hint {
   font-size: 11px;
   color: var(--muted);
+}
+
+/* 批量导入文件夹的隐藏选择框 / 进度说明 */
+.folder-input {
+  display: none;
+}
+.import-hint {
+  margin-top: 10px;
 }
 
 .detail-foot {

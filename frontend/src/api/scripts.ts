@@ -51,3 +51,38 @@ export async function uploadFile(scriptId: number, file: File): Promise<{ file_p
   })
   return data
 }
+
+export interface ImportAudioFailure {
+  /** 原始文件名 */
+  file: string
+  reason: string
+}
+
+export interface ImportAudioResult {
+  code: number
+  total: number
+  imported: number
+  failed: ImportAudioFailure[]
+}
+
+/**
+ * 批量导入音频话术：标题由后端取文件名（去扩展名）。
+ * files 的顺序即追加顺序，调用方需先按文件名自然排序。
+ */
+export async function importAudioScripts(
+  files: File[],
+  onProgress?: (percent: number) => void,
+): Promise<ImportAudioResult> {
+  const form = new FormData()
+  for (const file of files) form.append('files', file, file.name)
+  const { data } = await client.post('/api/scripts/import-audio', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 300000, // 大批量音频远大于默认 30s
+    onUploadProgress: (event) => {
+      if (!onProgress || !event.total) return
+      // 上传完成 ≠ 服务端保存完成，先封顶 99，响应返回后再置 100
+      onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)))
+    },
+  })
+  return data
+}
