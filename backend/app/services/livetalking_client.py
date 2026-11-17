@@ -179,10 +179,18 @@ class LiveTalkingClient:
         retry_delay = 1
         max_retry_delay = 30
 
+        # SSE 是长连接，必须禁用 aiohttp 默认的 5 分钟 total 超时。
+        # ClientSession() 默认 ClientTimeout(total=300)：5 分钟一到就中断流并抛
+        # 内置 TimeoutError（不是 ClientError，且 message 为空），日志表现为
+        # "SSE unexpected error:"。更糟的是重连窗口里 LiveTalking 推送的
+        # status:end 会丢（服务端每条 SSE 连接一个独立队列），话术循环随之卡住。
+        # 总超时与读超时都设为 None；仅保留连接建立的超时，防止卡在握手阶段。
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=None)
+
         while self._running:
             session = None
             try:
-                session = aiohttp.ClientSession()
+                session = aiohttp.ClientSession(timeout=timeout)
                 async with session.get(sse_url) as resp:
                     if resp.status != 200:
                         # session 可能还没建好（LiveTalking 未启动/未就绪），退避后重试
@@ -214,10 +222,14 @@ class LiveTalkingClient:
 
             except asyncio.CancelledError:
                 break
-            except aiohttp.ClientError as e:
-                logger.warning(f"SSE connection error: {e}")
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+                # 断流/超时属于可恢复错误，按警告处理并退避重连。
+                # 注意 asyncio.TimeoutError 在 3.11+ 是 OSError 子类但不是
+                # aiohttp.ClientError，必须单独列出，否则会被下面的兜底
+                # 当成 "unexpected" 刷 error 日志。
+                logger.warning(f"SSE connection error: {type(e).__name__}: {e}")
             except Exception as e:
-                logger.error(f"SSE unexpected error: {e}")
+                logger.error(f"SSE unexpected error: {type(e).__name__}: {e}")
             finally:
                 if session and not session.closed:
                     await session.close()
