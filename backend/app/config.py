@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     app_host: str = "0.0.0.0"
     app_port: int = 8020
     cors_origins: str = "*"
+    # 直接运行 `python app/main.py` 时，服务就绪后自动用默认浏览器打开控制台
+    auto_open_browser: bool = True
 
     # ── Multi-avatar ──
     # 开启后，send_text/send_audio 在存在多个角色时随机选择一个 avatar 发送

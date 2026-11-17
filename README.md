@@ -53,7 +53,7 @@ cd frontend && npm run build
 
 ## 运行
 
-1. 浏览器打开http://127.0.0.1:8020   
+1. 在 `backend` 目录 `uv run python app/main.py` 启动后会自动打开浏览器控制台（未自动打开时访问 http://127.0.0.1:8020；设置 `AUTO_OPEN_BROWSER=false` 可关闭自动打开）   
 在系统设置项里配置livetalking服务器地址，大模型的apikey  
 在话术管理项里添加需要播放的带货话术，支持文字和音频文件。   
 在直播控制项里选择直播平台，点击开始直播。  

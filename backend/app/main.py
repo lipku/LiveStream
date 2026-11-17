@@ -186,10 +186,66 @@ if os.path.isdir(_frontend_dist):
     logger.info(f"Serving frontend from: {_frontend_dist}")
 
 
+def _open_browser_when_ready(url: str, health_url: str, timeout: float = 30.0):
+    """后台等待服务可访问后用默认浏览器打开页面。
+
+    uvicorn 是阻塞运行，直接在主线程里打开会因为端口还没监听而白屏，
+    所以用守护线程轮询 /api/health，就绪后再打开；超时也照样打开，
+    至少能让用户看到连接错误而不是毫无反应。
+    """
+    import threading
+    import time
+    import urllib.request
+    import webbrowser
+
+    # 回环地址不应走系统代理，否则探测会被 http_proxy 劫持
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def _worker():
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                with opener.open(health_url, timeout=1) as resp:
+                    if resp.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.3)
+        else:
+            logger.warning(f"Backend not ready in {timeout:g}s, opening {url} anyway")
+
+        try:
+            if webbrowser.open(url):
+                logger.info(f"Opened browser: {url}")
+            else:
+                logger.warning(f"No browser available; open manually: {url}")
+        except Exception as e:
+            logger.warning(f"Failed to open browser ({e}); open manually: {url}")
+
+    threading.Thread(target=_worker, name="open-browser", daemon=True).start()
+
+
 if __name__ == "__main__":
     import uvicorn
+
+    # 0.0.0.0 / :: 是监听地址，浏览器要访问回环地址
+    browse_host = "127.0.0.1" if settings.app_host in ("", "0.0.0.0", "::") else settings.app_host
+    if ":" in browse_host and not browse_host.startswith("["):
+        browse_host = f"[{browse_host}]"  # IPv6 字面量
+    base_url = f"http://{browse_host}:{settings.app_port}"
+
     logger.info(f"Starting backend on {settings.app_host}:{settings.app_port}")
-    logger.info(f"API docs: http://localhost:{settings.app_port}/docs")
+    logger.info(f"Web UI: {base_url}/")
+    logger.info(f"API docs: {base_url}/docs")
+
+    if settings.auto_open_browser:
+        if os.path.isdir(_frontend_dist):
+            _open_browser_when_ready(f"{base_url}/", f"{base_url}/api/health")
+        else:
+            logger.warning(
+                f"Frontend build not found ({_frontend_dist}); skip auto-open. "
+                "Run `cd frontend && npm run build`, or use `npm run dev`."
+            )
+
     uvicorn.run(
         "app.main:app",
         host=settings.app_host,
