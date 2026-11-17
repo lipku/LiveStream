@@ -51,6 +51,7 @@ class PlayQueue:
         self._fill_interval = 3.0
         self._running = False
         # 暂停出队：当前这条播完后不再送下一条，直到 resume()
+        # 开播时也先置为 True：用户点「继续/开始播放」后才开始送第一条
         self._paused = False
         self._on_change: Optional[callable] = None  # 队列变更回调
 

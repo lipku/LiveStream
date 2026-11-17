@@ -419,7 +419,7 @@ async function handleStart() {
     }
     await store.startLive(roomId.value, sessionId, platform.value)
     queueStore.startPolling()
-    ElMessage.success('直播已启动')
+    ElMessage.success('直播已启动，点右侧队列面板「开始播放」后开始说第一条话术')
   } catch (err: any) {
     // 播放器/axios 拦截器已提示自身错误，这里只兜底未提示的情况
     if (err?.message === '数字人播放器未就绪') ElMessage.error(err.message)

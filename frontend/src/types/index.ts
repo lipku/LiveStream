@@ -112,7 +112,7 @@ export interface LivestreamStatus {
   session_id: string
   queue_high_count: number
   queue_low_count: number
-  /** 队列是否已暂停（暂停后播完当前这条就不再出队） */
+  /** 队列是否已暂停（开播后默认暂停；暂停后播完当前这条就不再出队） */
   queue_paused: boolean
   danmaku_count: number
   is_speaking: boolean

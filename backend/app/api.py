@@ -981,8 +981,8 @@ async def start_livestream(req: LivestreamStartRequest):
 
     # 每次队列变更自动广播到前端（put_high/put_low/get_next 内部触发）
     queue.set_on_change(lambda: _broadcast_queue_update(queue))
-    # 新一场直播从播放状态开始（上一场如果停在暂停，不复用）
-    queue.resume()
+    # 开播后先暂停：话术照常自动补位，但不出队；用户点「继续」再开始送 LiveTalking
+    queue.pause()
 
     # 1. 重新加载最新人设（前端可能刚改了 persona）
     async with async_session() as db:
@@ -1021,7 +1021,12 @@ async def start_livestream(req: LivestreamStartRequest):
             return
         async with _playback_lock:
             while True:
-                # 暂停期间不出队：当前这条播完后停在这里，等「继续」再触发
+                # 直播已停止：结束这个等待出队的任务，避免空转
+                if not getattr(app.state, "_livestream_running", False):
+                    logger.info("Livestream stopped, playback loop exits")
+                    return
+
+                # 暂停期间不出队（开播后默认也是暂停态）：等「继续」再触发
                 if queue.paused:
                     logger.info("Playback paused, waiting for resume")
                     return
@@ -1126,10 +1131,9 @@ async def start_livestream(req: LivestreamStartRequest):
     app.state._session_id = session_id
     app.state._danmaku_count = 0
 
-    # 6. 首次触发：手动启动第一次出队播放
-    asyncio.create_task(try_play_next()).add_done_callback(_log_task_exception)
-
+    # 6. 不自动出队：等用户点「继续」才开始播放
     await _broadcast_status({"type": "status_change", "running": True, "room_id": req.room_id})
+    await _broadcast_status({"type": "queue_paused", "paused": True})
     logger.info(f"Livestream started: room={req.room_id}, session={session_id}, transport={lt_client.transport}")
     return {"code": 0, "msg": "ok"}
 
@@ -1159,7 +1163,7 @@ async def pause_queue():
 
 @router.post("/api/queue/resume", tags=["queue"])
 async def resume_queue():
-    """继续队列：立即接着播下一条（暂停期间 playback_ended 被忽略）"""
+    """继续队列：立即接着播下一条（开播后默认暂停，首次调用即开始播放）"""
     from app.main import app
     queue = app.state.play_queue
     if queue is None or not getattr(app.state, "_livestream_running", False):
@@ -1187,7 +1191,7 @@ async def stop_livestream():
             logger.warning(f"Disconnect collector error: {e}")
         app.state.collector = None
 
-    # 停止队列（残留的暂停状态一并清掉，下一场从播放开始）
+    # 停止队列（清掉残留的暂停状态，下一场开播时会重新暂停等待）
     if app.state.play_queue:
         await app.state.play_queue.stop_auto_fill()
         await app.state.play_queue.clear()

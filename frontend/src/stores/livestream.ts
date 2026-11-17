@@ -19,7 +19,7 @@ export const useLivestreamStore = defineStore('livestream', () => {
   const sessionId = ref('')
   const danmakuCount = ref(0)
   const isSpeaking = ref(false)
-  /** 播放队列是否暂停：暂停后当前这条播完就不再自动播下一条 */
+  /** 播放队列是否暂停：开播后默认暂停，点「继续/开始播放」才出队 */
   const queuePaused = ref(false)
   const ltBaseUrl = ref('http://127.0.0.1:8010')
   /** LiveTalking 输出方式，webrtc 时前端才直连播放 */
@@ -83,7 +83,8 @@ export const useLivestreamStore = defineStore('livestream', () => {
     sessionId.value = sid
     danmakuCount.value = 0
     isSpeaking.value = false
-    queuePaused.value = false
+    // 开播后默认暂停：等用户点「继续/开始播放」才出队
+    queuePaused.value = true
   }
 
   async function stopLive() {
@@ -99,7 +100,7 @@ export const useLivestreamStore = defineStore('livestream', () => {
     queuePaused.value = true
   }
 
-  /** 继续队列：立即接着播下一条 */
+  /** 继续队列：立即接着播下一条（开播后的首次点击即开始播放） */
   async function resumeQueue() {
     await apiResumeQueue()
     queuePaused.value = false

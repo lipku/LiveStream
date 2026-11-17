@@ -6,22 +6,33 @@
         <p>高优 {{ queue.highItems.length }} · 低优 {{ queue.lowItems.length }}</p>
       </div>
       <div class="queue-actions">
+        <!-- 开播后默认暂停；还没播过任何内容时按钮显示为「开始播放」 -->
         <el-button
-          v-if="!live.queuePaused"
+          v-if="live.queuePaused"
           size="small"
+          type="primary"
           :disabled="!live.running"
-          @click="handlePause"
+          @click="handleResume"
         >
-          <el-icon><VideoPause /></el-icon> 暂停
+          <el-icon><VideoPlay /></el-icon> {{ queue.currentItem ? '继续' : '开始播放' }}
         </el-button>
-        <el-button v-else size="small" type="primary" @click="handleResume">
-          <el-icon><VideoPlay /></el-icon> 继续
+        <el-button v-else size="small" :disabled="!live.running" @click="handlePause">
+          <el-icon><VideoPause /></el-icon> 暂停
         </el-button>
       </div>
     </div>
 
+    <!-- 等待开始：开播后不会自动说第一条话术 -->
+    <div
+      v-if="live.running && live.queuePaused && !queue.currentItem"
+      class="queue-paused"
+    >
+      <span class="status-pill scheduled"><i />等待开始</span>
+      <span>话术已就绪，点「开始播放」后数字人才开始说第一条</span>
+    </div>
+
     <!-- 暂停提示：当前这条播完就停下 -->
-    <div v-if="live.queuePaused" class="queue-paused">
+    <div v-else-if="live.running && live.queuePaused" class="queue-paused">
       <span class="status-pill scheduled"><i />已暂停</span>
       <span>播完当前内容后暂停，点「继续」恢复</span>
     </div>
@@ -60,7 +71,7 @@
 
     <el-empty
       v-if="!queue.currentItem && queue.highItems.length === 0 && queue.lowItems.length === 0"
-      description="队列为空，等待话术自动补位…"
+      :description="live.running && live.queuePaused && !queue.currentItem ? '等待开始播放…' : '队列为空，等待话术自动补位…'"
       :image-size="60"
     />
   </section>
@@ -89,11 +100,11 @@ async function handlePause() {
   }
 }
 
-/** 继续：立即接着播下一条 */
+/** 继续：立即接着播下一条（开播后的首次点击即开始播放） */
 async function handleResume() {
   try {
     await live.resumeQueue()
-    ElMessage.success('已继续自动播放')
+    ElMessage.success(queue.currentItem ? '已继续自动播放' : '已开始播放话术')
   } catch {
     // error handled by interceptor
   }
