@@ -2,7 +2,7 @@
 #  API Routes — 所有 REST + WebSocket 路由
 ###############################################################################
 
-import os, re, uuid, json, asyncio, time
+import base64, os, re, uuid, json, asyncio, time
 
 import httpx
 from datetime import datetime
@@ -281,6 +281,10 @@ async def test_embedding(data: dict | None = None, db: AsyncSession = Depends(ge
 # 但仍需小于前端 axios 的 30s 超时。
 _TTS_TEST_TIMEOUT = 20.0
 
+# 测试用参考音频上限：与 TTSService 的 voice_ref base64 内联上限保持一致。
+# audio.cpp 的 inline voice_ref 只接受 WAV。
+_TTS_TEST_REF_MAX_BYTES = 5 * 1024 * 1024
+
 
 def _tts_models_url(base_url: str) -> str:
     """由 /v1/audio/speech 形式的接口地址推出同服务的 /v1/models 地址"""
@@ -353,20 +357,53 @@ async def list_tts_models(data: dict | None = None, db: AsyncSession = Depends(g
 
 
 @router.post("/api/settings/test-tts", tags=["settings"])
-async def test_tts(data: dict | None = None, db: AsyncSession = Depends(get_db)):
-    """测试语音合成：用 edgetts 音色向 /v1/audio/speech 请求一段最短的音频"""
+async def test_tts(
+    tts_base_url: str = Form(default=""),
+    tts_model: str = Form(default=""),
+    reference_text: str = Form(default=""),
+    file: UploadFile | None = File(default=None),
+    db: AsyncSession = Depends(get_db),
+):
+    """测试语音合成：用用户上传的参考音频（wav）做一次音色克隆合成。
+
+    audio.cpp 的 inline voice_ref 只接受 WAV，所以这里也限定 wav 且限制
+    在 5 MB 内；不再使用固定的 edgetts 音色。
+    """
     s = await _get_settings(db)
-    payload = data or {}
-    base_url = _pick(payload, "tts_base_url", s.tts_base_url)
-    model = _pick(payload, "tts_model", s.tts_model)
+    base_url = (tts_base_url or "").strip() or (s.tts_base_url or "").strip()
+    model = (tts_model or "").strip() or (s.tts_model or "").strip()
 
     if not base_url:
         return {"code": 0, "data": {"ok": False, "message": "未配置接口地址"}}
     if not model:
         return {"code": 0, "data": {"ok": False, "message": "未配置 TTS Model，请先点「获取」"}}
+    if file is None or not file.filename:
+        return {"code": 0, "data": {"ok": False, "message": "请先选择测试用的参考音频（wav）"}}
 
-    # 测试固定用 edgetts 音色，与当前选中的音色无关（不传 voice_ref）
-    body = {"model": model, "input": "你好，这是一次语音合成测试。", "voice": "edgetts"} 
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext != ".wav":
+        return {"code": 0, "data": {"ok": False, "message": "测试参考音频只支持 wav 格式"}}
+
+    content = await file.read()
+    if not content:
+        return {"code": 0, "data": {"ok": False, "message": "参考音频是空文件"}}
+    if len(content) > _TTS_TEST_REF_MAX_BYTES:
+        limit_mb = _TTS_TEST_REF_MAX_BYTES // (1024 * 1024)
+        return {"code": 0, "data": {
+            "ok": False,
+            "message": f"参考音频过大（{len(content) // 1024} KB），请控制在 {limit_mb} MB 以内",
+        }}
+
+    body = {
+        "model": model,
+        "input": "你好，这是一次语音合成测试。",
+        "voice_ref": {
+            "type": "base64",
+            "data": base64.b64encode(content).decode(),
+        },
+    }
+    if reference_text.strip():
+        body["reference_text"] = reference_text.strip()
 
     start = time.perf_counter()
     try:
@@ -394,12 +431,15 @@ async def test_tts(data: dict | None = None, db: AsyncSession = Depends(get_db))
             "message": f"接口返回了空音频（{ms} ms）",
         }}
 
-    logger.info(f"TTS test ok: model={model} voice=edgetts {len(audio)} bytes {ms}ms")
+    logger.info(
+        f"TTS test ok: model={model} ref={file.filename} "
+        f"{len(audio)} bytes {ms}ms"
+    )
     return {"code": 0, "data": {
         "ok": True,
         "latency_ms": ms,
         "model": model,
-        "message": f"合成成功（{ms} ms），返回 {len(audio)} 字节音频",
+        "message": f"合成成功（{ms} ms），返回 {len(audio)} 字节音频（参考音频：{file.filename}）",
     }}
 
 

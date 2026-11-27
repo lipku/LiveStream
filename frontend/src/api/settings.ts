@@ -71,11 +71,27 @@ export async function listTtsModels(
   return data.data
 }
 
-/** 测试语音合成：固定用 edgetts 音色请求一次 /v1/audio/speech */
-export async function testTts(
-  payload: Pick<AppSettingsData, 'tts_base_url' | 'tts_model'>
-): Promise<ServiceTestResult> {
-  const { data } = await client.post('/api/settings/test-tts', payload)
+/**
+ * 测试语音合成：用上传的参考音频（wav）请求一次 /v1/audio/speech 做音色克隆。
+ * 后端会把它转成 base64 的 voice_ref 发给 audio.cpp。
+ */
+export async function testTts(payload: {
+  tts_base_url: string
+  tts_model: string
+  /** 参考音频对应的文字，可选，能提升克隆效果 */
+  reference_text?: string
+  file: File
+}): Promise<ServiceTestResult> {
+  const form = new FormData()
+  form.append('tts_base_url', payload.tts_base_url)
+  form.append('tts_model', payload.tts_model)
+  form.append('reference_text', payload.reference_text || '')
+  form.append('file', payload.file)
+  const { data } = await client.post('/api/settings/test-tts', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    // 音色克隆首次合成可能较慢，且参考音频有上传时间
+    timeout: 60000,
+  })
   return data.data
 }
 

@@ -45,7 +45,7 @@
                     :value="`avatar:${a.avatar_id}`"
                   />
                 </el-option-group>
-                <el-option-group v-if="multiavatarStore.actions.length" label="动作编排">
+                <el-option-group v-if="multiavatarStore.actions.length" label="动作编排（商用版）">
                   <el-option
                     v-for="act in multiavatarStore.actions"
                     :key="act.id"

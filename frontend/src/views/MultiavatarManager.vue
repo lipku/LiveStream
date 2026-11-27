@@ -6,6 +6,7 @@
       description="一条编排对应一个 multiavatar_config（实时切换形象列表）。直播中可通过切换指令在主形象与可切换动作之间实时切换。"
     >
       <template #actions>
+        <el-tag type="warning" effect="plain" size="small">商用版</el-tag>
         <el-button :loading="store.loading" @click="reload(true)">
           <el-icon><Refresh /></el-icon> 刷新
         </el-button>
@@ -14,6 +15,14 @@
         </el-button>
       </template>
     </PageTitle>
+
+    <!-- 实时切换形象是 LiveTalking 商用版能力；开源版没有对应管理接口 -->
+    <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px">
+      <template #title>动作编排仅商用版 LiveTalking 支持</template>
+      <template #default>
+        商用版可创建编排并在直播中实时切换动作；开源版 LiveTalking 未提供该接口时，列表加载会提示 404。
+      </template>
+    </el-alert>
 
     <p class="list-meta">共 {{ store.actions.length }} 条动作编排</p>
 

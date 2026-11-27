@@ -12,6 +12,21 @@
       </template>
     </PageTitle>
 
+    <!-- 音色克隆依赖本地 TTS 服务；未启用时直播不会使用这里的音色 -->
+    <el-alert
+      v-if="ttsEnabled !== true"
+      type="warning"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px"
+    >
+      <template #title>音色必须启用「本地 TTS 服务」后才生效</template>
+      <template #default>
+        请到「系统配置 → TTS 本地服务」启用服务；未启用时直播会使用 LiveTalking 默认语音。
+        <el-link type="primary" style="margin-left: 6px" @click="goSettings">去配置</el-link>
+      </template>
+    </el-alert>
+
     <section class="panel">
       <div class="panel-heading">
         <div>
@@ -110,14 +125,23 @@
 
 <script setup lang="ts">
 import { onActivated, onDeactivated, computed, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { useVoicesStore } from '@/stores/voices'
 import { createVoice, deleteVoice, updateVoice, voiceFileUrl } from '@/api/voices'
+import { getSettings } from '@/api/settings'
 import PageTitle from '@/components/layout/PageTitle.vue'
 import type { Voice } from '@/types'
 
 const store = useVoicesStore()
+const router = useRouter()
+/** 本地 TTS 是否启用：未启用时音色不会生效，页面顶部给出提示 */
+const ttsEnabled = ref<boolean | null>(null)
+
+function goSettings() {
+  router.push('/settings')
+}
 
 const audioEl = ref<HTMLAudioElement>()
 /** 正在试听的音色 id，null 表示没有在播 */
@@ -146,8 +170,15 @@ function handleFileSelect(file: UploadFile) {
   return false
 }
 
-// 视图被 keep-alive 缓存，用 onActivated 让列表和地址保持一致
-onActivated(() => store.fetchAll())
+// 视图被 keep-alive 缓存，用 onActivated 让列表和 TTS 启用状态保持一致
+onActivated(async () => {
+  await Promise.allSettled([
+    store.fetchAll(),
+    getSettings().then((s) => {
+      ttsEnabled.value = s.tts_enabled
+    }),
+  ])
+})
 // 切走时停掉试听，避免在后台继续响
 onDeactivated(stopPlay)
 

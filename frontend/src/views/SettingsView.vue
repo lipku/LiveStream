@@ -3,7 +3,7 @@
     <PageTitle
       eyebrow="SYSTEM"
       title="系统配置"
-      description="配置 LiveTalking 引擎地址、大模型与向量服务、以及本地 TTS 合成服务。修改后点「保存配置」生效。"
+      description="配置 LiveTalking 引擎地址、大模型与向量服务、以及本地 TTS 合成服务。修改后点「应用并重启服务」生效。"
     >
       <template #actions>
         <el-button @click="handleReset">重置</el-button>
@@ -96,6 +96,22 @@
           测试合成
         </el-button>
       </template>
+
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px">
+        <template #title>
+          本地 TTS 服务需单独下载运行：
+          <el-link
+            type="primary"
+            href="https://github.com/0xShug0/audio.cpp/releases"
+            target="_blank"
+            rel="noopener"
+          >
+            audio.cpp Releases
+          </el-link>
+          （Windows 建议选 x64 CPU portable）。启动后把 /v1/audio/speech 地址填入下方。
+        </template>
+      </el-alert>
+
       <el-form :model="form" label-width="160px" style="max-width: 600px">
         <el-form-item label="启用 TTS 本地服务">
           <el-switch v-model="form.tts_enabled" />
@@ -112,6 +128,26 @@
             </template>
           </el-input>
         </el-form-item>
+        <!-- 测试专用：用上传的参考音频做音色克隆，不再使用固定音色 -->
+        <el-form-item label="测试参考音频">
+          <el-upload
+            :before-upload="handleTtsTestFileSelect"
+            :show-file-list="!!ttsTestFile"
+            :file-list="ttsTestFileList"
+            accept=".wav,audio/wav,audio/x-wav"
+          >
+            <el-button plain>选择 wav 文件</el-button>
+          </el-upload>
+          <div style="color: #8390a5; font-size: 11px; line-height: 1.6">
+            测试会用它做一次音色克隆；仅支持 wav，大小不超过 5 MB
+          </div>
+        </el-form-item>
+        <el-form-item label="参考文本">
+          <el-input
+            v-model="ttsTestRefText"
+            placeholder="参考音频对应的文字（可选，提升克隆效果）"
+          />
+        </el-form-item>
       </el-form>
       <el-alert
         v-if="ttsTestResult"
@@ -121,7 +157,7 @@
         show-icon
       />
       <div v-else style="color: #8390a5; font-size: 11px">
-        测试使用表单当前填写的内容（音色固定用 edgetts），无需先保存。直播使用的音色在「直播控制」页选择
+        测试使用表单当前填写的内容和你选择的参考音频，无需先保存。直播使用的音色在「音色管理」中添加、在「直播控制」页选择
       </div>
     </el-card>
 
@@ -129,8 +165,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
+import type { UploadFile } from 'element-plus'
 import {
   getSettings, updateSettings, reloadSettings,
   testLLM, testEmbedding, listTtsModels, testTts, type ServiceTestResult,
@@ -149,6 +186,12 @@ const fetchingModels = ref(false)
 const llmTestResult = ref<ServiceTestResult | null>(null)
 const embeddingTestResult = ref<ServiceTestResult | null>(null)
 const ttsTestResult = ref<ServiceTestResult | null>(null)
+/** TTS 测试用的参考音频（音色克隆），仅用于测试，不写入音色库 */
+const ttsTestFile = ref<File | null>(null)
+const ttsTestRefText = ref('')
+const ttsTestFileList = computed(() =>
+  ttsTestFile.value ? [{ name: ttsTestFile.value.name, uid: 1 }] : []
+)
 
 const form = reactive({
   livetalking_base_url: '',
@@ -211,6 +254,8 @@ async function handleReset() {
   llmTestResult.value = null
   embeddingTestResult.value = null
   ttsTestResult.value = null
+  ttsTestFile.value = null
+  ttsTestRefText.value = ''
 }
 
 async function handleTestLLM() {
@@ -257,14 +302,34 @@ async function handleFetchModels() {
   }
 }
 
-/** 测试合成：固定用 edgetts 音色请求一次 /v1/audio/speech */
+/** 测试参考音频：只接受 wav，且不超过后端 voice_ref 的 5 MB 上限 */
+function handleTtsTestFileSelect(file: UploadFile) {
+  if (!file.name.toLowerCase().endsWith('.wav')) {
+    ElMessage.warning('测试参考音频只支持 wav 格式')
+    return false
+  }
+  if (file.size && file.size > 5 * 1024 * 1024) {
+    ElMessage.warning('参考音频请控制在 5 MB 以内')
+    return false
+  }
+  ttsTestFile.value = file as unknown as File
+  return false
+}
+
+/** 测试合成：用上传的参考音频做音色克隆（不再使用固定的 edgetts 音色） */
 async function handleTestTTS() {
+  if (!ttsTestFile.value) {
+    ElMessage.warning('请先选择测试用的参考音频（wav）')
+    return
+  }
   testingTTS.value = true
   ttsTestResult.value = null
   try {
     ttsTestResult.value = await testTts({
       tts_base_url: form.tts_base_url,
       tts_model: form.tts_model,
+      reference_text: ttsTestRefText.value,
+      file: ttsTestFile.value,
     })
   } catch { /* error handled by interceptor */ }
   finally {

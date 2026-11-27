@@ -65,6 +65,14 @@
               >
                 {{ modelLabel(a.model_type) }}
               </el-tag>
+              <el-tag
+                v-if="isCommercialModel(a.model_type)"
+                size="small"
+                type="warning"
+                effect="plain"
+              >
+                商用版
+              </el-tag>
             </div>
             <div v-if="progress[a.avatar_id] !== undefined" style="margin-top: 8px">
               <el-progress :percentage="progress[a.avatar_id]" :stroke-width="6" />
@@ -96,9 +104,13 @@
           <el-input v-model="createForm.name" placeholder="显示名称，如：客服小美" />
         </el-form-item>
         <el-form-item label="形象 ID" required>
-          <el-input v-model="createForm.avatar_id" placeholder="唯一标识，仅字母/数字/下划线/短横线" />
+          <el-input v-model="createForm.avatar_id" placeholder="唯一标识，仅字母/数字/下划线/短横线">
+            <template #append>
+              <el-button @click="createForm.avatar_id = generateAvatarId()">随机</el-button>
+            </template>
+          </el-input>
           <div style="font-size: 12px; color: #909399; line-height: 1.6">
-            生成文件保存在 data/avatars/&lt;形象 ID&gt;/
+            已自动生成 8 位随机数，可自行修改。生成文件保存在 data/avatars/&lt;形象 ID&gt;/
           </div>
         </el-form-item>
         <el-form-item label="模型类型" required>
@@ -107,10 +119,18 @@
             <el-option
               v-for="m in MODEL_OPTIONS"
               :key="m.value"
-              :label="m.label"
+              :label="optionDisplayLabel(m)"
               :value="m.value"
-            />
+            >
+              <span class="model-option">
+                <span>{{ m.label }}</span>
+                <el-tag v-if="m.commercial" size="small" type="warning" effect="plain">
+                  商用版
+                </el-tag>
+              </span>
+            </el-option>
           </el-select>
+          <div class="form-hint">{{ COMMERCIAL_HINT }}</div>
         </el-form-item>
         <!-- ultralight 专用参数 -->
         <template v-if="createForm.model_type === 'ultralight'">
@@ -148,22 +168,26 @@
           </el-form-item>
         </template>
         <el-form-item label="形象视频" required>
-          <el-upload
-            ref="uploadRef"
-            drag
-            :auto-upload="false"
-            :limit="1"
-            accept="video/*"
-            :on-change="onFileChange"
-            :on-remove="onFileRemove"
-            :on-exceed="onFileExceed"
-          >
-            <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-            <div class="el-upload__text">拖拽视频到此处，或<em>点击选择</em></div>
-            <template #tip>
-              <div class="el-upload__tip">建议：单人正面、口型清晰、时长 10 秒以上的视频</div>
-            </template>
-          </el-upload>
+          <div style="width: 100%">
+            <el-upload
+              ref="uploadRef"
+              :auto-upload="false"
+              :limit="1"
+              accept="video/*"
+              :on-change="onFileChange"
+              :on-remove="onFileRemove"
+              :on-exceed="onFileExceed"
+            >
+              <el-button>
+                <el-icon><UploadFilled /></el-icon> 选择视频文件
+              </el-button>
+              <template #tip>
+                <div class="el-upload__tip">
+                  建议：单人正面、口型清晰、闭嘴不说话的视频
+                </div>
+              </template>
+            </el-upload>
+          </div>
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="createForm.description" type="textarea" :rows="2" />
@@ -189,9 +213,16 @@
             <el-option
               v-for="m in MODEL_OPTIONS"
               :key="m.value"
-              :label="m.label"
+              :label="optionDisplayLabel(m)"
               :value="m.value"
-            />
+            >
+              <span class="model-option">
+                <span>{{ m.label }}</span>
+                <el-tag v-if="m.commercial" size="small" type="warning" effect="plain">
+                  商用版
+                </el-tag>
+              </span>
+            </el-option>
           </el-select>
         </el-form-item>
         <el-form-item label="描述">
@@ -230,14 +261,31 @@ const router = useRouter()
 const store = useAvatarsStore()
 const livestream = useLivestreamStore()
 
+interface ModelOption {
+  value: string
+  label: string
+  /** 仅商用版 LiveTalking 支持 */
+  commercial?: boolean
+}
+
 /**
  * 模型类型选项：label 用于界面展示，value 是发给后端的真实模型名。
- * 其余模型（wav2lip / musetalk / dinet）暂未开放。
+ * 其余模型（dinet）暂未开放。
  */
-const MODEL_OPTIONS = [
-  { value: 'ultralight', label: '高精度单人模型' },
-  { value: 'wav2lipls', label: 'Wav2Lipls' },
+const MODEL_OPTIONS: ModelOption[] = [
+  { value: 'ultralight', label: '高精度单人模型', commercial: true },
+  { value: 'wav2lipls', label: 'Wav2Lipls', commercial: true },
+  { value: 'wav2lip', label: 'Wav2Lip' },
+  { value: 'musetalk', label: 'MuseTalk' },
 ]
+
+const COMMERCIAL_HINT =
+  '标注「商用版」的模型仅商用版 LiveTalking 支持；Wav2Lip / MuseTalk 开源版可用。'
+
+/** 下拉收起后的显示文案；展开时由 el-option 默认插槽渲染名称+标签，避免重复 */
+function optionDisplayLabel(m: ModelOption): string {
+  return m.commercial ? `${m.label}（商用版）` : m.label
+}
 /** 轮询间隔，与 LiveTalking 生成页保持一致 */
 const POLL_INTERVAL = 5000
 /** 连续请求失败多少次后放弃轮询（任务可能已随服务重启消失） */
@@ -285,6 +333,11 @@ function statusLabel(status: string): string {
 /** 卡片上展示的模型名：已知模型用可读名称，未知模型原样显示 */
 function modelLabel(modelType: string): string {
   return MODEL_OPTIONS.find((m) => m.value === modelType)?.label ?? modelType
+}
+
+/** 该模型是否需要商用版 LiveTalking（仅用于界面标注，不影响提交） */
+function isCommercialModel(modelType: string): boolean {
+  return MODEL_OPTIONS.find((m) => m.value === modelType)?.commercial === true
 }
 
 function statusPill(status: string): string {
@@ -416,9 +469,19 @@ onUnmounted(() => {
 
 // ── 新建形象 ────────────────────────────────────────────────
 
+/** 预生成 8 位随机数字 ID，并避开当前列表里已有的形象 */
+function generateAvatarId(): string {
+  const existing = new Set(store.avatars.map((a) => a.avatar_id))
+  let id = ''
+  do {
+    id = String(Math.floor(Math.random() * 1e8)).padStart(8, '0')
+  } while (existing.has(id))
+  return id
+}
+
 function openCreate() {
   createForm.name = ''
-  createForm.avatar_id = ''
+  createForm.avatar_id = generateAvatarId()
   createForm.model_type = 'ultralight'
   createForm.img_size = 152
   createForm.is_silence = true
@@ -620,10 +683,28 @@ function handleUse(a: AdminAvatar) {
 .avatar-card__meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
   font-size: 11px;
   color: var(--muted);
+}
+
+/* 模型下拉选项：名称 + 商用版角标 */
+.model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 模型类型下方的说明，独占一行 */
+.form-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
 }
 .avatar-card__meta code {
   font-size: 10px;

@@ -29,6 +29,7 @@
         >
           <el-icon :size="15"><component :is="item.icon" /></el-icon>
           <span>{{ item.label }}</span>
+          <span v-if="item.badge" class="nav-badge">{{ item.badge }}</span>
           <i class="nav-status-dot" />
         </router-link>
       </div>
@@ -189,6 +190,17 @@ const wsConnected = computed(() => wsClient.connected.value)
 }
 .nav-item .el-icon {
   flex: none;
+}
+.nav-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 .nav-status-dot {
   width: 6px;
