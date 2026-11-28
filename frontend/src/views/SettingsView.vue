@@ -41,6 +41,23 @@
         </el-button>
       </template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
+        <el-form-item label="供应商">
+          <el-select v-model="llmProvider" style="width: 100%" @change="applyLlmProvider">
+            <el-option v-for="p in PROVIDERS" :key="p.value" :label="p.label" :value="p.value" />
+          </el-select>
+          <div v-if="currentLlmProvider?.apiKeyUrl" class="form-hint">
+            还没有 API Key？
+            <el-link
+              type="primary"
+              :href="currentLlmProvider.apiKeyUrl"
+              target="_blank"
+              rel="noopener"
+            >
+              注册 / 获取 API Key
+            </el-link>
+            · 切换供应商后请填写对应的 Key
+          </div>
+        </el-form-item>
         <el-form-item label="API Key">
           <el-input v-model="form.llm_api_key" type="password" show-password placeholder="sk-..." />
         </el-form-item>
@@ -48,7 +65,21 @@
           <el-input v-model="form.llm_base_url" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
         </el-form-item>
         <el-form-item label="Model">
-          <el-input v-model="form.llm_model" placeholder="qwen-plus" />
+          <div class="model-row">
+            <el-select
+              v-model="form.llm_model"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              placeholder="点「获取」拉取模型，或手动输入"
+              style="flex: 1"
+            >
+              <el-option v-for="m in llmModelOptions" :key="m" :label="m" :value="m" />
+            </el-select>
+            <el-button :loading="fetchingLlmModels" @click="handleFetchLlmModels">获取</el-button>
+          </div>
+          <div class="form-hint">模型列表来自供应商的 /models 接口，也可以直接输入模型名</div>
         </el-form-item>
       </el-form>
       <el-alert
@@ -69,6 +100,29 @@
         </el-button>
       </template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
+        <el-form-item label="供应商">
+          <el-select v-model="embeddingProvider" style="width: 100%" @change="applyEmbeddingProvider">
+            <el-option
+              v-for="p in EMBEDDING_PROVIDERS"
+              :key="p.value"
+              :label="p.label"
+              :value="p.value"
+              :disabled="!p.embeddingSupported"
+            />
+          </el-select>
+          <div v-if="currentEmbeddingProvider?.apiKeyUrl" class="form-hint">
+            还没有 API Key？
+            <el-link
+              type="primary"
+              :href="currentEmbeddingProvider.apiKeyUrl"
+              target="_blank"
+              rel="noopener"
+            >
+              注册 / 获取 API Key
+            </el-link>
+            · DeepSeek 暂不提供 Embedding 接口
+          </div>
+        </el-form-item>
         <el-form-item label="API Key">
           <el-input v-model="form.embedding_api_key" type="password" show-password placeholder="sk-..." />
         </el-form-item>
@@ -76,7 +130,21 @@
           <el-input v-model="form.embedding_base_url" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" />
         </el-form-item>
         <el-form-item label="Model">
-          <el-input v-model="form.embedding_model" placeholder="text-embedding-v4" />
+          <div class="model-row">
+            <el-select
+              v-model="form.embedding_model"
+              filterable
+              allow-create
+              default-first-option
+              clearable
+              placeholder="点「获取」拉取模型，或手动输入"
+              style="flex: 1"
+            >
+              <el-option v-for="m in embeddingModelOptions" :key="m" :label="m" :value="m" />
+            </el-select>
+            <el-button :loading="fetchingEmbeddingModels" @click="handleFetchEmbeddingModels">获取</el-button>
+          </div>
+          <div class="form-hint">模型列表来自供应商的 /models 接口，也可以直接输入模型名</div>
         </el-form-item>
       </el-form>
       <el-alert
@@ -165,14 +233,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import {
   getSettings, updateSettings, reloadSettings,
-  testLLM, testEmbedding, listTtsModels, testTts, type ServiceTestResult,
+  testLLM, testEmbedding, listLlmModels, listEmbeddingModels,
+  listTtsModels, testTts, type ServiceTestResult,
 } from '@/api/settings'
 import PageTitle from '@/components/layout/PageTitle.vue'
+import { PROVIDERS, EMBEDDING_PROVIDERS, inferProvider } from '@/constants/providers'
 import { useLivestreamStore } from '@/stores/livestream'
 
 const livestream = useLivestreamStore()
@@ -209,11 +279,125 @@ const form = reactive({
   // 放进表单会被「保存配置」用页面加载时的旧值覆盖。
 })
 
+// 供应商列表维护在 src/constants/providers.ts，新增供应商只需改那个文件
+const llmProvider = ref('qwen')
+const embeddingProvider = ref('qwen')
+const fetchingLlmModels = ref(false)
+const fetchingEmbeddingModels = ref(false)
+const llmModels = ref<string[]>([])
+const embeddingModels = ref<string[]>([])
+
+const currentLlmProvider = computed(() => PROVIDERS.find((p) => p.value === llmProvider.value))
+const currentEmbeddingProvider = computed(() =>
+  PROVIDERS.find((p) => p.value === embeddingProvider.value)
+)
+
+/** 下拉候选 = 接口拉到的列表 + 当前已填模型（保证旧配置能正常回显） */
+const llmModelOptions = computed(() => {
+  const set = new Set(llmModels.value)
+  if (form.llm_model) set.add(form.llm_model)
+  return Array.from(set)
+})
+const embeddingModelOptions = computed(() => {
+  const set = new Set(embeddingModels.value)
+  if (form.embedding_model) set.add(form.embedding_model)
+  return Array.from(set)
+})
+
+// 手动改 Base URL 时同步供应商下拉，避免显示与实际地址不一致
+watch(
+  () => form.llm_base_url,
+  (url) => { llmProvider.value = inferProvider(url) },
+)
+watch(
+  () => form.embedding_base_url,
+  (url) => {
+    const p = inferProvider(url)
+    embeddingProvider.value = p === 'deepseek' ? 'custom' : p
+  },
+)
+
+function applyLlmProvider(value: string | number | boolean | undefined) {
+  llmModels.value = []
+  const p = PROVIDERS.find((x) => x.value === value)
+  if (!p || p.value === 'custom') return
+  form.llm_base_url = p.baseUrl
+  form.llm_model = p.defaultLlmModel || ''
+}
+
+function applyEmbeddingProvider(value: string | number | boolean | undefined) {
+  embeddingModels.value = []
+  const p = PROVIDERS.find((x) => x.value === value)
+  if (!p || p.value === 'custom') return
+  form.embedding_base_url = p.baseUrl
+  form.embedding_model = p.defaultEmbeddingModel || ''
+}
+
+/** 「获取」：从供应商 /models 拉取模型列表（用表单当前 Key / Base URL） */
+async function handleFetchLlmModels() {
+  if (!form.llm_base_url.trim()) {
+    ElMessage.warning('请先填写 Base URL')
+    return
+  }
+  if (!form.llm_api_key.trim()) {
+    ElMessage.warning('请先填写 API Key')
+    return
+  }
+  fetchingLlmModels.value = true
+  try {
+    const res = await listLlmModels({
+      llm_api_key: form.llm_api_key,
+      llm_base_url: form.llm_base_url,
+    })
+    llmModels.value = res.models || []
+    if (res.ok) {
+      // 仅在当前为空时自动选第一个，避免覆盖已有配置
+      if (!form.llm_model && res.models.length) form.llm_model = res.models[0]
+      ElMessage.success(res.message)
+    } else {
+      ElMessage.warning(res.message)
+    }
+  } catch { /* error handled by interceptor */ }
+  finally { fetchingLlmModels.value = false }
+}
+
+async function handleFetchEmbeddingModels() {
+  if (!form.embedding_base_url.trim()) {
+    ElMessage.warning('请先填写 Base URL')
+    return
+  }
+  if (!form.embedding_api_key.trim()) {
+    ElMessage.warning('请先填写 API Key')
+    return
+  }
+  fetchingEmbeddingModels.value = true
+  try {
+    const res = await listEmbeddingModels({
+      embedding_api_key: form.embedding_api_key,
+      embedding_base_url: form.embedding_base_url,
+    })
+    embeddingModels.value = res.models || []
+    if (res.ok) {
+      if (!form.embedding_model && res.models.length) form.embedding_model = res.models[0]
+      ElMessage.success(res.message)
+    } else {
+      ElMessage.warning(res.message)
+    }
+  } catch { /* error handled by interceptor */ }
+  finally { fetchingEmbeddingModels.value = false }
+}
+
 /** 读取配置填入表单；tts_voice_id 由「直播控制」页维护，不属于本页表单 */
 async function loadForm() {
   const s = await getSettings()
   Object.assign(form, s)
   delete (form as Record<string, unknown>).tts_voice_id
+  // 供应商由 Base URL 反推；Embedding 不支持 DeepSeek，回显为自定义
+  llmProvider.value = inferProvider(s.llm_base_url)
+  const embProvider = inferProvider(s.embedding_base_url)
+  embeddingProvider.value = embProvider === 'deepseek' ? 'custom' : embProvider
+  llmModels.value = []
+  embeddingModels.value = []
 }
 
 onMounted(async () => {
@@ -337,3 +521,22 @@ async function handleTestTTS() {
   }
 }
 </script>
+
+<style scoped>
+/* 模型 + 「获取」按钮同一行 */
+.model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* 供应商下方的注册链接 / 字段说明 */
+.form-hint {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8390a5;
+}
+</style>

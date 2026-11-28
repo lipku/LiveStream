@@ -50,6 +50,32 @@ export async function testLLM(
   return data.data
 }
 
+/** 「获取模型」结果：供应商 /models 返回的模型 id 列表 */
+export interface ProviderModelsResult {
+  ok: boolean
+  models: string[]
+  count?: number
+  message: string
+}
+
+/** 从 LLM 供应商的 /models 拉取模型列表（用表单当前 Key / Base URL） */
+export async function listLlmModels(payload: {
+  llm_api_key: string
+  llm_base_url: string
+}): Promise<ProviderModelsResult> {
+  const { data } = await client.post('/api/settings/list-llm-models', payload)
+  return data.data
+}
+
+/** 从 Embedding 供应商的 /models 拉取模型列表（用表单当前 Key / Base URL） */
+export async function listEmbeddingModels(payload: {
+  embedding_api_key: string
+  embedding_base_url: string
+}): Promise<ProviderModelsResult> {
+  const { data } = await client.post('/api/settings/list-embedding-models', payload)
+  return data.data
+}
+
 /** 测试 Embedding 连通性（用表单当前值，未保存的编辑也会生效） */
 export async function testEmbedding(
   payload: Pick<AppSettingsData, 'embedding_api_key' | 'embedding_base_url' | 'embedding_model'>

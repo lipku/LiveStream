@@ -184,6 +184,140 @@ def _pick(payload: dict, key: str, saved: str) -> str:
     return (saved or "").strip()
 
 
+def _extract_model_ids(body) -> list[str]:
+    """从各种 OpenAI 兼容 /models 响应里提取模型 id。
+
+    兼容：
+      {"data": [{"id": "..."}]}
+      {"data": ["..."]}
+      {"models": [...]}
+      {"data": {"models": [...]}}
+      裸数组 [...]
+    """
+    entries = body
+    if isinstance(body, dict):
+        entries = body.get("data")
+        if entries is None:
+            entries = body.get("models")
+        if isinstance(entries, dict):
+            entries = entries.get("models") or entries.get("data") or []
+    if not isinstance(entries, list):
+        return []
+
+    ids: set[str] = set()
+    for item in entries:
+        if isinstance(item, str):
+            value = item
+        elif isinstance(item, dict):
+            value = item.get("id") or item.get("name") or item.get("model")
+        else:
+            value = None
+        if isinstance(value, str) and value.strip():
+            ids.add(value.strip())
+    return sorted(ids)
+
+
+async def _list_provider_models(api_key: str, base_url: str, mode: str) -> dict:
+    """用 OpenAI 兼容的 GET /models 拉取供应商模型列表。
+
+    不依赖 OpenAI SDK 的强类型解析：不同网关的 /models 结构不完全一致
+    （data 里可能是字符串、字段名不同、Base URL 少了 /v1 会重定向到网页），
+    直接请求并宽松解析，报错信息也更可读。
+
+    mode="llm"       过滤掉 embedding / rerank 类模型
+    mode="embedding" 只保留 embedding 类模型；DashScope 的 /models 有时
+                     不返回向量模型，此时回退到常用列表
+    """
+    if not base_url:
+        return {"ok": False, "models": [], "message": "未配置 Base URL"}
+    if not api_key:
+        return {"ok": False, "models": [], "message": "未配置 API Key"}
+
+    url = base_url.rstrip("/") + "/models"
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=_TEST_TIMEOUT, follow_redirects=False) as client:
+            resp = await client.get(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Accept": "application/json",
+                },
+            )
+    except Exception as e:
+        ms = int((time.perf_counter() - start) * 1000)
+        logger.warning(f"List {mode} models failed: {e}")
+        return {"ok": False, "models": [], "message": f"获取模型失败（{ms} ms）：{_short_error(e)}"}
+
+    ms = int((time.perf_counter() - start) * 1000)
+
+    # 少了 /v1 或地址写错时，常见表现是重定向到官网 HTML
+    if 300 <= resp.status_code < 400:
+        location = resp.headers.get("location", "")
+        logger.warning(f"List {mode} models redirected: {url} -> {location}")
+        return {"ok": False, "models": [], "message": (
+            f"获取模型失败：{url} 返回 {resp.status_code} 重定向到 "
+            f"{location or '(未知地址)'}。请检查 Base URL，OpenAI 兼容地址通常以 /v1 结尾"
+        )}
+
+    if resp.status_code >= 400:
+        detail = " ".join(resp.text.split())[:300]
+        logger.warning(f"List {mode} models HTTP {resp.status_code}: {detail}")
+        return {"ok": False, "models": [], "message": (
+            f"获取模型失败（HTTP {resp.status_code}）：{detail or url}"
+        )}
+
+    try:
+        body = resp.json()
+    except ValueError:
+        ctype = resp.headers.get("content-type", "未知类型")
+        logger.warning(f"List {mode} models non-JSON response: {url} ({ctype})")
+        return {"ok": False, "models": [], "message": (
+            f"获取模型失败：{url} 返回的不是 JSON（{ctype}），请检查 Base URL"
+        )}
+
+    ids = _extract_model_ids(body)
+    note = ""
+    if mode == "embedding":
+        ids = [i for i in ids if "embed" in i.lower()]
+        if not ids and "dashscope" in base_url.lower():
+            ids = ["text-embedding-v4", "text-embedding-v3"]
+            note = "；接口未返回 Embedding 模型，已回退到常用列表"
+    else:
+        ids = [i for i in ids if "embed" not in i.lower() and "rerank" not in i.lower()]
+
+    if not ids:
+        return {"ok": False, "models": [], "message": "接口未返回可用的模型，可手动输入"}
+
+    logger.info(f"List {mode} models ok: {len(ids)} models from {base_url}")
+    return {
+        "ok": True,
+        "models": ids,
+        "count": len(ids),
+        "message": f"获取成功（{ms} ms），共 {len(ids)} 个模型{note}",
+    }
+
+
+@router.post("/api/settings/list-llm-models", tags=["settings"])
+async def list_llm_models(data: dict | None = None, db: AsyncSession = Depends(get_db)):
+    """「获取模型」：用表单当前的 Key / Base URL 拉取 LLM 模型列表"""
+    s = await _get_settings(db)
+    payload = data or {}
+    api_key = _pick(payload, "llm_api_key", s.llm_api_key)
+    base_url = _pick(payload, "llm_base_url", s.llm_base_url)
+    return {"code": 0, "data": await _list_provider_models(api_key, base_url, "llm")}
+
+
+@router.post("/api/settings/list-embedding-models", tags=["settings"])
+async def list_embedding_models(data: dict | None = None, db: AsyncSession = Depends(get_db)):
+    """「获取模型」：用表单当前的 Key / Base URL 拉取 Embedding 模型列表"""
+    s = await _get_settings(db)
+    payload = data or {}
+    api_key = _pick(payload, "embedding_api_key", s.embedding_api_key)
+    base_url = _pick(payload, "embedding_base_url", s.embedding_base_url)
+    return {"code": 0, "data": await _list_provider_models(api_key, base_url, "embedding")}
+
+
 @router.post("/api/settings/test-llm", tags=["settings"])
 async def test_llm(data: dict | None = None, db: AsyncSession = Depends(get_db)):
     """测试 LLM 连通性：用当前表单值（未保存也可）发一次最小对话请求"""
