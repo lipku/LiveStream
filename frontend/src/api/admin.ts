@@ -43,40 +43,49 @@ export interface AvatarPayload {
   name?: string
   description?: string
   model_type?: string
-  /** pending / completed / failed */
-  status?: string
+}
+
+/** 更新形象：后端只接受名称与描述 */
+export interface AvatarUpdatePayload {
+  name?: string
+  description?: string
 }
 
 export async function listAvatars(baseUrl: string): Promise<AdminAvatar[]> {
-  const data = await request<{ avatars: AdminAvatar[] }>(baseUrl, '/api/admin/avatars')
+  const data = await request<{ avatars: AdminAvatar[] }>(baseUrl, '/api/avatar')
   return data.avatars || []
 }
 
-export async function createAvatar(baseUrl: string, payload: AvatarPayload): Promise<void> {
-  await request(baseUrl, '/api/admin/avatars', jsonInit('POST', payload))
+/**
+ * 创建形象并触发生成任务（multipart：形象视频 + 元数据）。
+ * 后端 POST /api/avatar 会同时落库元数据（pending）并启动生成任务。
+ */
+export async function createAvatarWithVideo(
+  baseUrl: string,
+  form: FormData
+): Promise<{ avatar_id: string; task_id: string | null }> {
+  return request<{ avatar_id: string; task_id: string | null }>(baseUrl, '/api/avatar', {
+    method: 'POST',
+    body: form,
+  })
 }
 
 export async function updateAvatar(
   baseUrl: string,
   avatarId: string,
-  payload: Partial<AvatarPayload>
+  payload: AvatarUpdatePayload
 ): Promise<void> {
   await request(
     baseUrl,
-    `/api/admin/avatars/${encodeURIComponent(avatarId)}`,
+    `/api/avatar/${encodeURIComponent(avatarId)}`,
     jsonInit('PUT', payload)
   )
 }
 
 export async function deleteAvatar(baseUrl: string, avatarId: string): Promise<void> {
-  await request(baseUrl, `/api/admin/avatars/${encodeURIComponent(avatarId)}`, {
+  await request(baseUrl, `/api/avatar/${encodeURIComponent(avatarId)}`, {
     method: 'DELETE',
   })
-}
-
-/** 缩略图地址（可直接用于 <img src>） */
-export function avatarThumbnailUrl(baseUrl: string, avatarId: string): string {
-  return `${base(baseUrl)}/api/admin/avatars/${encodeURIComponent(avatarId)}/thumbnail`
 }
 
 // ── 形象生成任务 ──────────────────────────────────────────────
@@ -117,7 +126,7 @@ export interface MultiavatarPayload {
 }
 
 export async function listMultiavatar(baseUrl: string): Promise<MultiavatarAction[]> {
-  const data = await request<{ actions: MultiavatarAction[] }>(baseUrl, '/api/admin/multiavatar')
+  const data = await request<{ actions: MultiavatarAction[] }>(baseUrl, '/api/multiavatar')
   return data.actions || []
 }
 
@@ -125,7 +134,7 @@ export async function createMultiavatar(
   baseUrl: string,
   payload: MultiavatarPayload
 ): Promise<number> {
-  const data = await request<{ id: number }>(baseUrl, '/api/admin/multiavatar', jsonInit('POST', payload))
+  const data = await request<{ id: number }>(baseUrl, '/api/multiavatar', jsonInit('POST', payload))
   return data.id
 }
 
@@ -134,9 +143,9 @@ export async function updateMultiavatar(
   id: number,
   payload: MultiavatarPayload
 ): Promise<void> {
-  await request(baseUrl, `/api/admin/multiavatar/${id}`, jsonInit('PUT', payload))
+  await request(baseUrl, `/api/multiavatar/${id}`, jsonInit('PUT', payload))
 }
 
 export async function deleteMultiavatar(baseUrl: string, id: number): Promise<void> {
-  await request(baseUrl, `/api/admin/multiavatar/${id}`, { method: 'DELETE' })
+  await request(baseUrl, `/api/multiavatar/${id}`, { method: 'DELETE' })
 }

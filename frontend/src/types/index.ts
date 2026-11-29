@@ -132,7 +132,7 @@ export interface WSMessage {
   [key: string]: any
 }
 
-// ── Avatar（形象管理，来自 LiveTalking /api/admin/avatars）──
+// ── Avatar（形象管理，来自 LiveTalking /api/avatar）──
 export interface AdminAvatar {
   avatar_id: string
   name: string
@@ -155,7 +155,7 @@ export interface AvatarTask {
   error_msg: string
 }
 
-// ── 动作编排（multiavatar，来自 LiveTalking /api/admin/multiavatar）──
+// ── 动作编排（multiavatar，来自 LiveTalking /api/multiavatar）──
 /** 实时切换形象列表项（不含 imgcache_num） */
 export interface MultiavatarItem {
   avatarid: string

@@ -3,11 +3,11 @@
     <PageTitle
       eyebrow="MOTION ORCHESTRATION"
       title="动作编排"
-      description="一条编排对应一个 multiavatar_config（实时切换形象列表）。直播中可通过切换指令在主形象与可切换动作之间实时切换。"
+      description="一条编排对应一个 multiavatar_config（实时切换形象列表）。直播中可通过切换指令在待机形象与可切换动作之间实时切换。"
     >
       <template #actions>
         <el-tag type="warning" effect="plain" size="small">商用版</el-tag>
-        <el-button :loading="store.loading" @click="reload(true)">
+        <el-button :loading="store.loading" @click="reload()">
           <el-icon><Refresh /></el-icon> 刷新
         </el-button>
         <el-button type="primary" @click="openCreate">
@@ -28,7 +28,7 @@
 
     <el-empty
       v-if="!store.loading && !store.actions.length"
-      description="还没有动作编排，点击「新建编排」选择主形象与可切换形象"
+      description="还没有动作编排，点击「新建编排」选择待机形象与可切换形象"
     />
 
     <el-row :gutter="16">
@@ -64,7 +64,7 @@
               </el-tag>
             </div>
             <div class="action-card__meta">
-              主形象
+              待机形象
               <code>{{ a.avatar_id }}</code>
               <span v-if="avatarsStore.nameOf(a.avatar_id)" style="color: #909399">
                 {{ avatarsStore.nameOf(a.avatar_id) }}
@@ -110,7 +110,12 @@
           <el-input v-model="form.name" placeholder="如：客服多动作" />
         </el-form-item>
         <el-form-item label="静止状态" required>
-          <el-select v-model="form.avatar_id" style="width: 100%" placeholder="启动会话时使用的形象">
+          <el-select
+            v-model="form.avatar_id"
+            style="width: 100%"
+            placeholder="启动会话时使用的形象"
+            @change="onPrimaryChange"
+          >
             <el-option
               v-for="a in avatarsStore.avatars"
               :key="a.avatar_id"
@@ -149,7 +154,7 @@
               <el-icon><Plus /></el-icon> 添加可切换动作
             </el-button>
             <div style="font-size: 12px; color: #909399; margin-top: 6px; line-height: 1.6">
-              会话中可通过切换指令在这些动作之间实时切换。
+              会话中可通过切换指令在这些动作之间实时切换；可切换形象的模型类型必须与待机形象一致。
             </div>
           </div>
         </el-form-item>
@@ -167,7 +172,7 @@
     <el-dialog v-model="viewVisible" :title="viewing?.name || '动作编排'" width="560px">
       <el-descriptions :column="1" border size="small">
         <el-descriptions-item label="名称">{{ viewing?.name }}</el-descriptions-item>
-        <el-descriptions-item label="主形象">
+        <el-descriptions-item label="待机形象">
           {{ viewing?.avatar_id }}
           <span v-if="viewing && avatarsStore.nameOf(viewing.avatar_id)" style="color: #909399">
             （{{ avatarsStore.nameOf(viewing.avatar_id) }}）
@@ -205,7 +210,6 @@ import {
   createMultiavatar,
   deleteMultiavatar,
   updateMultiavatar,
-  avatarThumbnailUrl,
 } from '@/api/admin'
 import type { AdminAvatar, MultiavatarAction, MultiavatarItem } from '@/types'
 
@@ -235,9 +239,8 @@ onActivated(async () => {
   await Promise.all([reload(), loadAvatars()])
 })
 
-/** force=true 时连缩略图一起重取（形象生成期间 404 的场景） */
-async function reload(force = false) {
-  if (force) thumbVersion.value++
+/** force 参数保留兼容：缩略图随形象列表以 data URI 返回，刷新即有更新 */
+async function reload() {
   try {
     await store.fetchAll()
   } catch (err: any) {
@@ -253,21 +256,42 @@ async function loadAvatars() {
   }
 }
 
-/** 点「刷新」时递增，强制所有缩略图重取 */
-const thumbVersion = ref(0)
-
-/**
- * 缩略图地址。el-image 只在 src 字符串变化时才重新加载，主形象尚在生成时
- * 这里会 404 并停在错误态，因此把刷新计数带进查询参数，刷新时能真正重取。
- */
+/** 缩略图地址（LiveTalking 返回的完整 URL），带 updated_at 保证刷新后重新加载 */
 function thumbUrl(avatarId: string): string {
-  const base = avatarThumbnailUrl(livestream.ltBaseUrl, avatarId)
-  return `${base}?v=${thumbVersion.value}`
+  const a = avatarsStore.avatars.find((x) => x.avatar_id === avatarId)
+  if (!a || !a.thumbnail) return ''
+  const v = a.updated_at || a.status || ''
+  return v ? `${a.thumbnail}?v=${encodeURIComponent(v)}` : a.thumbnail
 }
 
-/** 可选形象：排除主形象；已选过的仍在列表里，避免下拉显示为空 */
+/** 形象 model_type；查不到时为空字符串 */
+function avatarModel(avatarId: string): string {
+  return avatarsStore.avatars.find((a) => a.avatar_id === avatarId)?.model_type || ''
+}
+
+/** 附加形象必须与待机形象同模型；信息缺失时不拦截 */
+function modelsMatch(primaryId: string, otherId: string): boolean {
+  const primaryModel = avatarModel(primaryId)
+  const otherModel = avatarModel(otherId)
+  if (!primaryModel || !otherModel) return true
+  return primaryModel === otherModel
+}
+
+/** 可选形象：排除待机形象且模型类型一致；已选的保留，避免下拉显示为空 */
 function optionsFor(current: string): AdminAvatar[] {
-  return avatarsStore.avatars.filter((a) => a.avatar_id === current || a.avatar_id !== form.avatar_id)
+  const primaryModel = avatarModel(form.avatar_id)
+  return avatarsStore.avatars.filter(
+    (a) =>
+      a.avatar_id !== form.avatar_id &&
+      (a.avatar_id === current || !primaryModel || (a.model_type || '') === primaryModel)
+  )
+}
+
+/** 待机形象变化后，丢弃待机形象本身与模型不一致的附加行 */
+function onPrimaryChange() {
+  form.rows = form.rows.filter(
+    (r) => !r.avatarid || (r.avatarid !== form.avatar_id && modelsMatch(form.avatar_id, r.avatarid))
+  )
 }
 
 /** 丢弃未选形象的空行 */
@@ -301,12 +325,20 @@ function openEdit(action: MultiavatarAction) {
 
 async function submitForm() {
   if (!form.name.trim()) return ElMessage.warning('请填写名称')
-  if (!form.avatar_id) return ElMessage.warning('请选择主形象')
+  if (!form.avatar_id) return ElMessage.warning('请选择待机形象')
+
+  const config = normalizedRows()
+  const mismatch = config.find((r) => !modelsMatch(form.avatar_id, r.avatarid))
+  if (mismatch) {
+    return ElMessage.warning(
+      `实时切换形象 ${mismatch.avatarid} 的模型类型与待机形象不一致`
+    )
+  }
 
   const payload = {
     name: form.name.trim(),
     avatar_id: form.avatar_id,
-    multiavatar_config: normalizedRows(),
+    multiavatar_config: config,
     description: form.description,
   }
 
@@ -350,7 +382,7 @@ async function handleDelete(action: MultiavatarAction) {
   }
 }
 
-/** 跳转直播控制台，带上主形象与 multiavatar_config 预选 */
+/** 跳转直播控制台，带上待机形象与 multiavatar_config 预选 */
 function handleUse(action: MultiavatarAction) {
   const model = avatarsStore.modelTypeOf(action.avatar_id)
   router.push({

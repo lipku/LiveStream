@@ -190,7 +190,6 @@ import { useVoicesStore } from '@/stores/voices'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useMultiavatarStore } from '@/stores/multiavatar'
 import { getSettings, setTtsVoice } from '@/api/settings'
-import { avatarThumbnailUrl } from '@/api/admin'
 import PageTitle from '@/components/layout/PageTitle.vue'
 import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
@@ -289,7 +288,7 @@ const offerPreset = computed<OfferParams>(() => {
   return {}
 })
 
-/** 当前选择对应的形象 id：动作编排取它的主形象 */
+/** 当前选择对应的形象 id：动作编排取它的待机形象 */
 const previewAvatarId = computed(() => {
   const v = avatarChoice.value
   if (v.startsWith('action:')) {
@@ -299,10 +298,14 @@ const previewAvatarId = computed(() => {
   return v.startsWith('avatar:') ? v.slice('avatar:'.length) : ''
 })
 
-/** 预览区垫场用的缩略图；没选具体形象时为空，预览区维持原占位样式 */
-const previewThumbUrl = computed(() =>
-  previewAvatarId.value ? avatarThumbnailUrl(store.ltBaseUrl, previewAvatarId.value) : ''
-)
+/** 预览区垫场用的缩略图（LiveTalking 返回的完整 URL）；没选具体形象时为空 */
+const previewThumbUrl = computed(() => {
+  if (!previewAvatarId.value) return ''
+  const a = avatarsStore.avatars.find((x) => x.avatar_id === previewAvatarId.value)
+  if (!a || !a.thumbnail) return ''
+  const v = a.updated_at || a.status || ''
+  return v ? `${a.thumbnail}?v=${encodeURIComponent(v)}` : a.thumbnail
+})
 
 /** 缩略图下方的说明文字 */
 const previewCaption = computed(() => {
@@ -323,7 +326,7 @@ const previewCaption = computed(() => {
  * 把「形象管理 / 动作编排」页「使用」跳转带来的 query 预填进下拉。
  *
  * 动作编排按 multiavatar_config 反查：两个页面的 JSON 同源，字符串必然一致；
- * 反查不到时退化成只预选主形象，而不是把用户挡在「已选但看不到」的状态里。
+ * 反查不到时退化成只预选待机形象，而不是把用户挡在「已选但看不到」的状态里。
  */
 function applyRouteQuery(q: LocationQuery) {
   const avatar = typeof q.avatar === 'string' ? q.avatar : ''

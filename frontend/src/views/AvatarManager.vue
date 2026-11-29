@@ -6,7 +6,7 @@
       description="上传形象视频生成数字人。生成任务在 LiveTalking 引擎侧执行，可离开页面稍后回来查看进度。"
     >
       <template #actions>
-        <el-button :loading="store.loading" @click="reload(true)">
+        <el-button :loading="store.loading" @click="reload()">
           <el-icon><Refresh /></el-icon> 刷新
         </el-button>
         <el-button type="primary" @click="openCreate">
@@ -208,23 +208,6 @@
         <el-form-item label="名称">
           <el-input v-model="editForm.name" />
         </el-form-item>
-        <el-form-item label="模型类型">
-          <el-select v-model="editForm.model_type" style="width: 100%">
-            <el-option
-              v-for="m in MODEL_OPTIONS"
-              :key="m.value"
-              :label="optionDisplayLabel(m)"
-              :value="m.value"
-            >
-              <span class="model-option">
-                <span>{{ m.label }}</span>
-                <el-tag v-if="m.commercial" size="small" type="warning" effect="plain">
-                  商用版
-                </el-tag>
-              </span>
-            </el-option>
-          </el-select>
-        </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="editForm.description" type="textarea" :rows="3" />
         </el-form-item>
@@ -247,9 +230,7 @@ import PageTitle from '@/components/layout/PageTitle.vue'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useLivestreamStore } from '@/stores/livestream'
 import {
-  avatarThumbnailUrl,
-  createAvatar,
-  createAvatarTask,
+  createAvatarWithVideo,
   deleteAvatar,
   getAvatarTask,
   listAvatarTasks,
@@ -311,7 +292,7 @@ const createForm = reactive({
 
 const editVisible = ref(false)
 const saving = ref(false)
-const editForm = reactive({ avatar_id: '', name: '', model_type: '', description: '' })
+const editForm = reactive({ avatar_id: '', name: '', description: '' })
 
 /** 生成中形象的进度，key 为 avatar_id */
 const progress = ref<Record<string, number>>({})
@@ -352,19 +333,16 @@ function canUse(a: AdminAvatar): boolean {
   return a.status !== 'pending' && a.status !== 'running'
 }
 
-/** 点「刷新」时递增，强制所有缩略图重取 */
-const thumbVersion = ref(0)
-
 /**
- * 缩略图地址。
+ * 缩略图地址（LiveTalking 返回的完整 URL）。
  *
- * el-image 只在 src 字符串变化时才重新加载，而生成期间缩略图还不存在（404），
- * 错误态会一直保留——生成完成后列表虽然刷新了，但地址没变，图片不会重取。
- * 因此把状态和刷新计数带进查询参数：任一项变化都会让 URL 变化，从而触发重载。
+ * 生成完成后 URL 本身不变，因此带上 updated_at 作为版本参数，
+ * 让 el-image 在列表刷新后真正重新加载，而不是停在旧的错误态。
  */
 function thumbUrl(a: AdminAvatar): string {
-  const base = avatarThumbnailUrl(livestream.ltBaseUrl, a.avatar_id)
-  return `${base}?v=${a.status || 'none'}-${thumbVersion.value}`
+  if (!a.thumbnail) return ''
+  const v = a.updated_at || a.status || ''
+  return v ? `${a.thumbnail}?v=${encodeURIComponent(v)}` : a.thumbnail
 }
 
 // ── 列表加载 ────────────────────────────────────────────────
@@ -378,8 +356,7 @@ onActivated(async () => {
 })
 
 /** force=true 时连缩略图一起重取（手动刷新、生成结束后回写失败等场景） */
-async function reload(force = false) {
-  if (force) thumbVersion.value++
+async function reload() {
   try {
     await store.fetchAll()
   } catch (err: any) {
@@ -427,16 +404,15 @@ async function pollOnce(taskId: string, avatarId: string) {
   stopPoll(taskId)
   delete progress.value[avatarId]
   try {
-    await updateAvatar(livestream.ltBaseUrl, avatarId, { status: task.status })
-    // 缩略图此时才生成出来，force 一次确保图片真的重取，而不只是列表数字变了
-    await reload(true)
+    // 最终状态由 LiveTalking 任务线程写入元数据，这里只刷新列表
+    await reload()
     if (task.status === 'completed') {
       ElMessage.success(`形象 ${avatarId} 生成完成`)
     } else {
       ElMessage.error(`形象 ${avatarId} 生成失败：${task.error_msg || '未知错误'}`)
     }
   } catch {
-    // 状态回写失败：刷新后仍是 pending，会由 resumePendingPolls 重新接上
+    // 刷新失败：稍后手动刷新即可
   }
 }
 
@@ -549,8 +525,10 @@ async function submitCreate() {
   creating.value = true
   try {
     const form = new FormData()
-    form.append('model', createForm.model_type)
     form.append('avatar_id', avatarId)
+    form.append('name', createForm.name.trim())
+    form.append('description', createForm.description)
+    form.append('model', createForm.model_type)
     form.append('img_size', String(createForm.img_size))
     if (createForm.model_type === 'ultralight') {
       form.append('is_silence', String(createForm.is_silence))
@@ -558,19 +536,12 @@ async function submitCreate() {
     }
     form.append('video_file', videoFile.value)
 
-    const taskId = await createAvatarTask(livestream.ltBaseUrl, form)
-    // 元数据先落库（pending），任务结束后再回写最终状态
-    await createAvatar(livestream.ltBaseUrl, {
-      avatar_id: avatarId,
-      name: createForm.name.trim(),
-      description: createForm.description,
-      model_type: createForm.model_type,
-      status: 'pending',
-    })
+    // 一个请求完成「元数据落库 + 触发生成任务」
+    const { task_id: taskId } = await createAvatarWithVideo(livestream.ltBaseUrl, form)
 
     createVisible.value = false
     await store.fetchAll()
-    startPoll(taskId, avatarId)
+    if (taskId) startPoll(taskId, avatarId)
     ElMessage.success('已提交生成任务，可关闭页面，稍后回来查看进度')
   } catch (err: any) {
     ElMessage.error(err.message || '创建失败')
@@ -584,7 +555,6 @@ async function submitCreate() {
 function openEdit(a: AdminAvatar) {
   editForm.avatar_id = a.avatar_id
   editForm.name = a.name
-  editForm.model_type = a.model_type
   editForm.description = a.description
   editVisible.value = true
 }
@@ -594,7 +564,6 @@ async function submitEdit() {
   try {
     await updateAvatar(livestream.ltBaseUrl, editForm.avatar_id, {
       name: editForm.name,
-      model_type: editForm.model_type,
       description: editForm.description,
     })
     editVisible.value = false
