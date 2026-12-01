@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { listMultiavatar } from '@/api/admin'
+import { listActions } from '@/api/lt_service'
 import { useLivestreamStore } from '@/stores/livestream'
 import type { MultiavatarAction } from '@/types'
 
@@ -12,7 +12,7 @@ export const useMultiavatarStore = defineStore('multiavatar', () => {
   async function fetchAll() {
     loading.value = true
     try {
-      actions.value = await listMultiavatar(livestream.ltBaseUrl)
+      actions.value = await listActions(livestream.serviceConfig)
     } finally {
       loading.value = false
     }

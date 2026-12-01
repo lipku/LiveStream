@@ -9,8 +9,9 @@ import {
   pauseQueue as apiPauseQueue,
   resumeQueue as apiResumeQueue,
 } from '@/api/livestream'
-import { getSettings } from '@/api/settings'
-import type { LivetalkingSession } from '@/types'
+import { getSettings, type AppSettingsData } from '@/api/settings'
+import type { LtServiceConfig } from '@/api/lt_service'
+import type { LivetalkingSession, MultiavatarItem } from '@/types'
 import { wsClient } from '@/api/ws'
 
 export const useLivestreamStore = defineStore('livestream', () => {
@@ -21,14 +22,31 @@ export const useLivestreamStore = defineStore('livestream', () => {
   const isSpeaking = ref(false)
   /** 播放队列是否暂停：开播后默认暂停，点「继续/开始播放」才出队 */
   const queuePaused = ref(false)
+  /** 数字人服务模式：local 本地引擎 / cloud 云服务 */
+  const ltMode = ref<'local' | 'cloud'>('local')
   const ltBaseUrl = ref('http://127.0.0.1:8010')
-  /** LiveTalking 输出方式，webrtc 时前端才直连播放 */
+  /** 云服务 API 根地址与 Token */
+  const cloudBaseUrl = ref('')
+  const cloudToken = ref('')
+  /** LiveTalking 输出方式，webrtc 时前端才直连播放（云服务恒为 webrtc） */
   const ltTransport = ref('webrtc')
   const ltSessions = ref<LivetalkingSession[]>([])
   const fetchingSessions = ref(false)
 
-  /** 前端是否需要自己发 offer 播放视频（仅 webrtc 模式） */
-  const useWebrtc = computed(() => ltTransport.value === 'webrtc')
+  /** 前端是否需要自己发 offer 播放视频（云服务仅 webrtc） */
+  const useWebrtc = computed(() => ltMode.value === 'cloud' || ltTransport.value === 'webrtc')
+
+  /** 数字人服务连接配置：形象管理/动作编排/offer 都从这里取地址与鉴权 */
+  const serviceConfig = computed<LtServiceConfig>(() => ({
+    mode: ltMode.value,
+    baseUrl: ltMode.value === 'cloud' ? cloudBaseUrl.value : ltBaseUrl.value,
+    token: ltMode.value === 'cloud' ? cloudToken.value : '',
+  }))
+
+  /** 当前服务的人类可读地址，用于界面提示 */
+  const serviceLabel = computed(() =>
+    ltMode.value === 'cloud' ? `云服务 · ${cloudBaseUrl.value || '未配置'}` : `LiveTalking · ${ltBaseUrl.value}`
+  )
 
   async function fetchStatus() {
     try {
@@ -45,20 +63,23 @@ export const useLivestreamStore = defineStore('livestream', () => {
   }
 
   /**
-   * 写入 LiveTalking 连接配置。
+   * 写入数字人服务配置。
    * 设置页保存后直接调用：视图被 keep-alive 缓存时不会重新挂载，
-   * 只靠 fetchLtBaseUrl 的话其他页面会一直用旧地址，直到刷新整个页面。
+   * 只靠 fetchLtConfig 的话其他页面会一直用旧地址，直到刷新整个页面。
    */
-  function setLtConfig(baseUrl?: string, transport?: string) {
-    if (baseUrl) ltBaseUrl.value = baseUrl
-    if (transport) ltTransport.value = transport
+  function setLtConfig(settings: Partial<AppSettingsData>) {
+    if (settings.livetalking_mode) ltMode.value = settings.livetalking_mode
+    if (settings.livetalking_base_url) ltBaseUrl.value = settings.livetalking_base_url
+    if (settings.livetalking_transport) ltTransport.value = settings.livetalking_transport
+    if (settings.cloud_base_url !== undefined) cloudBaseUrl.value = settings.cloud_base_url
+    if (settings.cloud_token !== undefined) cloudToken.value = settings.cloud_token
   }
 
-  /** LiveTalking 地址与输出方式来自后端配置（webrtc 时前端需直连它发起 offer） */
-  async function fetchLtBaseUrl() {
+  /** 数字人服务配置来自后端（webrtc 时前端需直连它发起 offer） */
+  async function fetchLtConfig() {
     try {
       const settings = await getSettings()
-      setLtConfig(settings.livetalking_base_url, settings.livetalking_transport)
+      setLtConfig(settings)
     } catch {
       // ignore，保留默认值
     }
@@ -76,8 +97,17 @@ export const useLivestreamStore = defineStore('livestream', () => {
     }
   }
 
-  async function startLive(rid: string, sid: string, platform: string = 'bilibili') {
-    await apiStart(rid, sid, platform)
+  /**
+   * @param multiavatar 本次会话的多角色列表（与 offer 的 multiavatar_config 同一份数据），
+   *                    后端据此做随机形象与 LLM 角色路由
+   */
+  async function startLive(
+    rid: string,
+    sid: string,
+    platform: string = 'bilibili',
+    multiavatar: MultiavatarItem[] = []
+  ) {
+    await apiStart(rid, sid, platform, multiavatar)
     running.value = true
     roomId.value = rid
     sessionId.value = sid
@@ -133,8 +163,9 @@ export const useLivestreamStore = defineStore('livestream', () => {
 
   return {
     running, roomId, sessionId, danmakuCount, isSpeaking, queuePaused,
-    ltBaseUrl, ltTransport, useWebrtc, ltSessions, fetchingSessions,
-    fetchStatus, fetchLtBaseUrl, setLtConfig, fetchSessions,
+    ltMode, ltBaseUrl, cloudBaseUrl, cloudToken, ltTransport,
+    useWebrtc, serviceConfig, serviceLabel, ltSessions, fetchingSessions,
+    fetchStatus, fetchLtConfig, setLtConfig, fetchSessions,
     startLive, stopLive, pauseQueue, resumeQueue,
   }
 })

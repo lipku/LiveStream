@@ -1,13 +1,28 @@
 import client from './client'
-import type { LivestreamStatus, LivetalkingSession } from '@/types'
+import type { LivestreamStatus, LivetalkingSession, MultiavatarItem } from '@/types'
 
 export async function getLivetalkingSessions(): Promise<{ code: number; sessions: LivetalkingSession[] }> {
   const { data } = await client.get('/api/livetalking/sessions')
   return data
 }
 
-export async function startLivestream(roomId: string, sessionId: string, platform: string = 'bilibili'): Promise<void> {
-  await client.post('/api/livestream/start', { room_id: roomId || '', session_id: sessionId, platform })
+/**
+ * 启动直播。
+ * @param multiavatar 本次会话的多角色列表，来自 offer 的 multiavatar_config；
+ *                    后端用它做随机形象与 LLM 角色路由（云端无法查询引擎会话）
+ */
+export async function startLivestream(
+  roomId: string,
+  sessionId: string,
+  platform: string = 'bilibili',
+  multiavatar: MultiavatarItem[] = []
+): Promise<void> {
+  await client.post('/api/livestream/start', {
+    room_id: roomId || '',
+    session_id: sessionId,
+    platform,
+    multiavatar,
+  })
 }
 
 export async function stopLivestream(): Promise<void> {

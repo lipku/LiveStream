@@ -1,8 +1,9 @@
 /**
- * LiveTalking 管理接口客户端（形象管理 / 动作编排）
+ * 本地 LiveTalking 引擎接口客户端（形象管理 / 动作编排）
  *
- * 前端用设置里的 livetalking_base_url 直连 LiveTalking，与 postOffer 一致，
- * 不经后端代理（LiveTalking 已开启 CORS）。
+ * 前端用设置里的 livetalking_base_url 直连引擎，与 postOffer 一致，
+ * 不经后端代理（LiveTalking 已开启 CORS）。云服务对应的实现在 cloud.ts，
+ * 两者由 lt_service.ts 按模式分派。
  */
 
 import type { AdminAvatar, AvatarTask, MultiavatarAction, MultiavatarItem } from '@/types'
@@ -89,15 +90,6 @@ export async function deleteAvatar(baseUrl: string, avatarId: string): Promise<v
 }
 
 // ── 形象生成任务 ──────────────────────────────────────────────
-
-/** 上传视频触发生成任务，返回 task_id */
-export async function createAvatarTask(baseUrl: string, form: FormData): Promise<string> {
-  const data = await request<{ task_id: string }>(baseUrl, '/api/avatar/task', {
-    method: 'POST',
-    body: form,
-  })
-  return data.task_id
-}
 
 /**
  * 查询任务状态。

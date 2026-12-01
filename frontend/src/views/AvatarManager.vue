@@ -16,7 +16,7 @@
     </PageTitle>
 
     <p class="list-meta">
-      数据来自 LiveTalking（{{ livestream.ltBaseUrl }}），共 {{ store.avatars.length }} 个形象
+      数据来自 {{ livestream.serviceLabel }}，共 {{ store.avatars.length }} 个形象
     </p>
 
     <el-empty
@@ -110,14 +110,18 @@
             </template>
           </el-input>
           <div style="font-size: 12px; color: #909399; line-height: 1.6">
-            已自动生成 8 位随机数，可自行修改。生成文件保存在 data/avatars/&lt;形象 ID&gt;/
+            已自动生成 8 位随机数，可自行修改。
+            <template v-if="livestream.ltMode === 'cloud'">
+              云端私有形象会实际保存为「用户ID/形象 ID」，以生成后的列表为准。
+            </template>
+            <template v-else>生成文件保存在 data/avatars/&lt;形象 ID&gt;/</template>
           </div>
         </el-form-item>
         <el-form-item label="模型类型" required>
           <!-- 选项显示用可读名称，提交给后端的是 value（真实模型名） -->
           <el-select v-model="createForm.model_type" style="width: 100%">
             <el-option
-              v-for="m in MODEL_OPTIONS"
+              v-for="m in modelOptions"
               :key="m.value"
               :label="optionDisplayLabel(m)"
               :value="m.value"
@@ -221,7 +225,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, genFileId } from 'element-plus'
 import type { UploadFile, UploadInstance, UploadRawFile } from 'element-plus'
@@ -230,12 +234,13 @@ import PageTitle from '@/components/layout/PageTitle.vue'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useLivestreamStore } from '@/stores/livestream'
 import {
+  avatarThumbUrl,
   createAvatarWithVideo,
   deleteAvatar,
   getAvatarTask,
   listAvatarTasks,
   updateAvatar,
-} from '@/api/admin'
+} from '@/api/lt_service'
 import type { AdminAvatar, AvatarTask } from '@/types'
 
 const router = useRouter()
@@ -251,17 +256,34 @@ interface ModelOption {
 
 /**
  * 模型类型选项：label 用于界面展示，value 是发给后端的真实模型名。
- * 其余模型（dinet）暂未开放。
+ * 云服务只开放高精度单人模型 / Wav2Lipls / DINet；本地引擎另外支持 Wav2Lip / MuseTalk。
  */
-const MODEL_OPTIONS: ModelOption[] = [
+const MODEL_OPTIONS_LOCAL: ModelOption[] = [
   { value: 'ultralight', label: '高精度单人模型', commercial: true },
   { value: 'wav2lipls', label: 'Wav2Lipls', commercial: true },
   { value: 'wav2lip', label: 'Wav2Lip' },
   { value: 'musetalk', label: 'MuseTalk' },
 ]
 
-const COMMERCIAL_HINT =
-  '标注「商用版」的模型仅商用版 LiveTalking 支持；Wav2Lip / MuseTalk 开源版可用。'
+const MODEL_OPTIONS_CLOUD: ModelOption[] = [
+  { value: 'ultralight', label: '高精度单人模型', commercial: true },
+  { value: 'wav2lipls', label: 'Wav2Lipls', commercial: true },
+  { value: 'dinet', label: 'DINet', commercial: true },
+]
+
+/** 当前模式可选的模型（新建/编辑下拉用） */
+const modelOptions = computed(() =>
+  livestream.ltMode === 'cloud' ? MODEL_OPTIONS_CLOUD : MODEL_OPTIONS_LOCAL
+)
+
+/** 全部模型（展示已存在形象的模型名时用，不受当前模式限制） */
+const ALL_MODEL_OPTIONS = [...MODEL_OPTIONS_LOCAL, ...MODEL_OPTIONS_CLOUD]
+
+const COMMERCIAL_HINT = computed(() =>
+  livestream.ltMode === 'cloud'
+    ? '云服务提供高精度单人模型 / Wav2Lipls / DINet 三种模型。'
+    : '标注「商用版」的模型仅商用版 LiveTalking 支持；Wav2Lip / MuseTalk 开源版可用。'
+)
 
 /** 下拉收起后的显示文案；展开时由 el-option 默认插槽渲染名称+标签，避免重复 */
 function optionDisplayLabel(m: ModelOption): string {
@@ -311,14 +333,14 @@ function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status
 }
 
-/** 卡片上展示的模型名：已知模型用可读名称，未知模型原样显示 */
+/** 卡片上展示的模型名：已知模型用可读名称，未知模型原样显示（跨模式查全部模型） */
 function modelLabel(modelType: string): string {
-  return MODEL_OPTIONS.find((m) => m.value === modelType)?.label ?? modelType
+  return ALL_MODEL_OPTIONS.find((m) => m.value === modelType)?.label ?? modelType
 }
 
-/** 该模型是否需要商用版 LiveTalking（仅用于界面标注，不影响提交） */
+/** 该模型是否需要商用版 LiveTalking / 云服务（仅用于界面标注，不影响提交） */
 function isCommercialModel(modelType: string): boolean {
-  return MODEL_OPTIONS.find((m) => m.value === modelType)?.commercial === true
+  return ALL_MODEL_OPTIONS.find((m) => m.value === modelType)?.commercial === true
 }
 
 function statusPill(status: string): string {
@@ -334,23 +356,22 @@ function canUse(a: AdminAvatar): boolean {
 }
 
 /**
- * 缩略图地址（LiveTalking 返回的完整 URL）。
+ * 缩略图地址。
  *
- * 生成完成后 URL 本身不变，因此带上 updated_at 作为版本参数，
- * 让 el-image 在列表刷新后真正重新加载，而不是停在旧的错误态。
+ * 本地引擎的缩略图接口地址固定，生成完成后 URL 不变，需要带 updated_at 让
+ * el-image 真正重取；云服务返回的是带签名的完整地址（不能追加参数，每次拉
+ * 列表都会重新签名）。差异收敛在 avatarThumbUrl 里。
  */
 function thumbUrl(a: AdminAvatar): string {
-  if (!a.thumbnail) return ''
-  const v = a.updated_at || a.status || ''
-  return v ? `${a.thumbnail}?v=${encodeURIComponent(v)}` : a.thumbnail
+  return avatarThumbUrl(livestream.serviceConfig, a)
 }
 
 // ── 列表加载 ────────────────────────────────────────────────
 
 // 视图被 keep-alive 缓存，用 onActivated 而非 onMounted：
-// 每次切回来都重读 LiveTalking 地址并刷新列表，设置页改地址后无需刷新整页
+// 每次切回来都重读数字人服务配置并刷新列表，设置页改地址后无需刷新整页
 onActivated(async () => {
-  await livestream.fetchLtBaseUrl()
+  await livestream.fetchLtConfig()
   await reload()
   await resumePendingPolls()
 })
@@ -381,7 +402,7 @@ function stopPoll(taskId: string) {
 async function pollOnce(taskId: string, avatarId: string) {
   let task: AvatarTask | null
   try {
-    task = await getAvatarTask(livestream.ltBaseUrl, taskId)
+    task = await getAvatarTask(livestream.serviceConfig, taskId)
   } catch {
     // 网络抖动，稍后重试
     const failures = (pollFailures.get(taskId) || 0) + 1
@@ -427,7 +448,7 @@ async function resumePendingPolls() {
   const pending = store.avatars.filter((a) => a.status === 'pending' || a.status === 'running')
   if (!pending.length) return
   try {
-    const tasks = await listAvatarTasks(livestream.ltBaseUrl)
+    const tasks = await listAvatarTasks(livestream.serviceConfig, store.avatars)
     for (const a of pending) {
       const task = tasks.find(
         (t) => t.avatar_id === a.avatar_id && (t.status === 'pending' || t.status === 'running')
@@ -524,24 +545,23 @@ async function submitCreate() {
 
   creating.value = true
   try {
-    const form = new FormData()
-    form.append('avatar_id', avatarId)
-    form.append('name', createForm.name.trim())
-    form.append('description', createForm.description)
-    form.append('model', createForm.model_type)
-    form.append('img_size', String(createForm.img_size))
-    if (createForm.model_type === 'ultralight') {
-      form.append('is_silence', String(createForm.is_silence))
-      if (checkpointFile.value) form.append('checkpoint_file', checkpointFile.value)
-    }
-    form.append('video_file', videoFile.value)
-
-    // 一个请求完成「元数据落库 + 触发生成任务」
-    const { task_id: taskId } = await createAvatarWithVideo(livestream.ltBaseUrl, form)
+    // 本地与云端都是「一个请求完成元数据落库 + 触发生成任务」，
+    // 字段名差异由统一出口 createAvatarWithVideo 处理
+    const { taskId, avatarId: createdId } = await createAvatarWithVideo(livestream.serviceConfig, {
+      avatarId,
+      name: createForm.name.trim(),
+      description: createForm.description,
+      modelType: createForm.model_type,
+      video: videoFile.value,
+      isSilence: createForm.is_silence,
+      checkpoint: checkpointFile.value,
+      imgSize: createForm.img_size,
+    })
 
     createVisible.value = false
     await store.fetchAll()
-    if (taskId) startPoll(taskId, avatarId)
+    // 云端私有形象的 ID 会带「用户ID/」前缀，轮询要用接口返回值
+    if (taskId) startPoll(taskId, createdId || avatarId)
     ElMessage.success('已提交生成任务，可关闭页面，稍后回来查看进度')
   } catch (err: any) {
     ElMessage.error(err.message || '创建失败')
@@ -552,7 +572,11 @@ async function submitCreate() {
 
 // ── 编辑 / 删除 / 使用 ──────────────────────────────────────
 
+/** 正在编辑的形象（云端更新/删除要用记录 ID，不能用 avatar_id） */
+const editingAvatar = ref<AdminAvatar | null>(null)
+
 function openEdit(a: AdminAvatar) {
+  editingAvatar.value = a
   editForm.avatar_id = a.avatar_id
   editForm.name = a.name
   editForm.description = a.description
@@ -560,9 +584,10 @@ function openEdit(a: AdminAvatar) {
 }
 
 async function submitEdit() {
+  if (!editingAvatar.value) return
   saving.value = true
   try {
-    await updateAvatar(livestream.ltBaseUrl, editForm.avatar_id, {
+    await updateAvatar(livestream.serviceConfig, editingAvatar.value, {
       name: editForm.name,
       description: editForm.description,
     })
@@ -579,7 +604,7 @@ async function submitEdit() {
 async function handleDelete(a: AdminAvatar) {
   try {
     await ElMessageBox.confirm(
-      `将删除形象「${a.name || a.avatar_id}」及其全部生成数据（data/avatars/${a.avatar_id}/），操作不可恢复。`,
+      `将删除形象「${a.name || a.avatar_id}」及其全部生成数据，操作不可恢复。`,
       '删除形象',
       { type: 'warning' }
     )
@@ -587,7 +612,7 @@ async function handleDelete(a: AdminAvatar) {
     return // 用户取消
   }
   try {
-    await deleteAvatar(livestream.ltBaseUrl, a.avatar_id)
+    await deleteAvatar(livestream.serviceConfig, a)
     ElMessage.success('已删除')
     await store.fetchAll()
   } catch (err: any) {

@@ -1,7 +1,12 @@
 import client from './client'
 
 export interface AppSettingsData {
+  /** 数字人服务模式：local 直连本地 LiveTalking；cloud 直连云服务 */
+  livetalking_mode: 'local' | 'cloud'
   livetalking_base_url: string
+  /** 云服务 API 根地址（到 /api 为止）与访问 Token */
+  cloud_base_url: string
+  cloud_token: string
   /** LiveTalking 输出方式：webrtc 前端直连；其他（virtualcam/rtmp/rtcpush/livekit）后端 SSE 驱动 */
   livetalking_transport: string
   llm_api_key: string

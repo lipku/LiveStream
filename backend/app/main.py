@@ -99,15 +99,21 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Knowledge base init skipped: {e}")
     logger.info(f"LLM service initialized: model={s.llm_model}")
 
-    # 3. 初始化 LiveTalking 客户端
-    from app.services.livetalking_client import LiveTalkingClient
+    # 3. 初始化数字人客户端（本地引擎 / 云服务，由 livetalking_mode 决定）
+    from app.services.livetalking_client import create_lt_client
 
-    app.state.lt_client = LiveTalkingClient(
+    app.state.lt_client = create_lt_client(
         base_url=s.livetalking_base_url,
-        multiavatar_random=settings.multiavatar_random,
         transport=s.livetalking_transport,
+        mode=s.livetalking_mode,
+        cloud_base_url=s.cloud_base_url,
+        cloud_token=s.cloud_token,
+        multiavatar_random=settings.multiavatar_random,
     )
-    logger.info(f"LiveTalking client initialized: {s.livetalking_base_url} (transport={s.livetalking_transport})")
+    if s.livetalking_mode == "cloud":
+        logger.info(f"LiveTalking client initialized: cloud {s.cloud_base_url or '(未配置)'} (transport=webrtc)")
+    else:
+        logger.info(f"LiveTalking client initialized: {s.livetalking_base_url} (transport={s.livetalking_transport})")
 
     # 3.5 初始化 TTS 本地服务（OpenAI 兼容 /v1/audio/speech）
     from app.services.tts_service import TTSService

@@ -54,7 +54,7 @@ cd frontend && npm run build
 ## 运行
 
 1. 在 `backend` 目录 `uv run python app/main.py` 启动后会自动打开浏览器控制台（未自动打开时访问 http://127.0.0.1:8020；设置 `AUTO_OPEN_BROWSER=false` 可关闭自动打开）   
-在系统设置项里配置livetalking服务器地址，大模型的apikey  
+在系统设置项里配置数字人服务：默认直连本地 livetalking 服务器地址（可选输出方式），也可切换为「云服务」填写云平台 API 地址与 Token（云服务仅支持 WebRTC，需云平台开启 CORS）；同时配置大模型的 apikey  
 在话术管理项里添加需要播放的带货话术，支持文字和音频文件。   
 在直播控制项里选择直播平台，点击开始直播。  
 2. 用obs或直播伴侣抓屏推送数字人画面

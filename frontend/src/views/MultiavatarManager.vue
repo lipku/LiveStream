@@ -3,7 +3,7 @@
     <PageTitle
       eyebrow="MOTION ORCHESTRATION"
       title="动作编排"
-      description="一条编排对应一个 multiavatar_config（实时切换形象列表）。直播中可通过切换指令在待机形象与可切换动作之间实时切换。"
+      description="直播中会自适应切换动作。"
     >
       <template #actions>
         <el-tag type="warning" effect="plain" size="small">商用版</el-tag>
@@ -16,15 +16,16 @@
       </template>
     </PageTitle>
 
-    <!-- 实时切换形象是 LiveTalking 商用版能力；开源版没有对应管理接口 -->
-    <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px">
-      <template #title>动作编排仅商用版 LiveTalking 支持</template>
+    <!-- 实时切换形象属于数字人服务的商用能力：云服务与商用版本地引擎都提供 -->
+    <!-- <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px">
+      <template #title>动作编排依赖数字人服务的实时切换形象能力</template>
       <template #default>
-        商用版可创建编排并在直播中实时切换动作；开源版 LiveTalking 未提供该接口时，列表加载会提示 404。
+        {{ isCloud ? '云服务已提供该接口，编排保存在云端账号下。' : '本地引擎需为商用版；开源版本未提供该接口时，列表加载会提示 404。' }}
+        会话中可切换的形象在开播时随 WebRTC 参数下发给服务端。
       </template>
-    </el-alert>
+    </el-alert> -->
 
-    <p class="list-meta">共 {{ store.actions.length }} 条动作编排</p>
+    <p class="list-meta">共 {{ store.actions.length }} 条动作编排 · 数据来自 {{ livestream.serviceLabel }}</p>
 
     <el-empty
       v-if="!store.loading && !store.actions.length"
@@ -109,7 +110,7 @@
         <el-form-item label="名称" required>
           <el-input v-model="form.name" placeholder="如：客服多动作" />
         </el-form-item>
-        <el-form-item label="静止状态" required>
+        <el-form-item label="待机形象" required>
           <el-select
             v-model="form.avatar_id"
             style="width: 100%"
@@ -198,7 +199,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, reactive, ref } from 'vue'
+import { computed, onActivated, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Picture, Plus, Refresh } from '@element-plus/icons-vue'
@@ -206,11 +207,7 @@ import PageTitle from '@/components/layout/PageTitle.vue'
 import { useMultiavatarStore } from '@/stores/multiavatar'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useLivestreamStore } from '@/stores/livestream'
-import {
-  createMultiavatar,
-  deleteMultiavatar,
-  updateMultiavatar,
-} from '@/api/admin'
+import { avatarThumbUrl, deleteAction, saveAction } from '@/api/lt_service'
 import type { AdminAvatar, MultiavatarAction, MultiavatarItem } from '@/types'
 
 const router = useRouter()
@@ -222,6 +219,8 @@ const formVisible = ref(false)
 const saving = ref(false)
 /** null 表示新建 */
 const editingId = ref<number | null>(null)
+/** 正在编辑的编排（云端更新要带 ID，编辑时也要回传原动作素材配置） */
+const editingAction = ref<MultiavatarAction | null>(null)
 const form = reactive({
   name: '',
   avatar_id: '',
@@ -232,10 +231,13 @@ const form = reactive({
 const viewVisible = ref(false)
 const viewing = ref<MultiavatarAction | null>(null)
 
+/** 是否云服务模式（决定部分文案与提示） */
+const isCloud = computed(() => livestream.ltMode === 'cloud')
+
 // 视图被 keep-alive 缓存，用 onActivated 而非 onMounted：
-// 每次切回来都重读 LiveTalking 地址并刷新列表，设置页改地址后无需刷新整页
+// 每次切回来都重读数字人服务配置并刷新列表，设置页改地址后无需刷新整页
 onActivated(async () => {
-  await livestream.fetchLtBaseUrl()
+  await livestream.fetchLtConfig()
   await Promise.all([reload(), loadAvatars()])
 })
 
@@ -256,12 +258,10 @@ async function loadAvatars() {
   }
 }
 
-/** 缩略图地址（LiveTalking 返回的完整 URL），带 updated_at 保证刷新后重新加载 */
+/** 缩略图地址：本地带 updated_at 版本参数，云端用签名地址原样 */
 function thumbUrl(avatarId: string): string {
   const a = avatarsStore.avatars.find((x) => x.avatar_id === avatarId)
-  if (!a || !a.thumbnail) return ''
-  const v = a.updated_at || a.status || ''
-  return v ? `${a.thumbnail}?v=${encodeURIComponent(v)}` : a.thumbnail
+  return a ? avatarThumbUrl(livestream.serviceConfig, a) : ''
 }
 
 /** 形象 model_type；查不到时为空字符串 */
@@ -305,6 +305,7 @@ function normalizedRows(): MultiavatarItem[] {
 
 function openCreate() {
   editingId.value = null
+  editingAction.value = null
   form.name = ''
   form.avatar_id = ''
   form.description = ''
@@ -314,6 +315,7 @@ function openCreate() {
 
 function openEdit(action: MultiavatarAction) {
   editingId.value = action.id
+  editingAction.value = action
   form.name = action.name
   form.avatar_id = action.avatar_id
   form.description = action.description
@@ -335,22 +337,18 @@ async function submitForm() {
     )
   }
 
-  const payload = {
-    name: form.name.trim(),
-    avatar_id: form.avatar_id,
-    multiavatar_config: config,
-    description: form.description,
-  }
-
   saving.value = true
   try {
-    if (editingId.value === null) {
-      await createMultiavatar(livestream.ltBaseUrl, payload)
-      ElMessage.success('已创建')
-    } else {
-      await updateMultiavatar(livestream.ltBaseUrl, editingId.value, payload)
-      ElMessage.success('已保存')
-    }
+    // 载荷映射（本地 snake_case / 云端 camelCase）与 customConfig 回传都在统一出口里
+    await saveAction(livestream.serviceConfig, {
+      id: editingId.value ?? undefined,
+      name: form.name.trim(),
+      description: form.description,
+      avatarId: form.avatar_id,
+      multiavatar: config,
+      existingCustomConfig: editingAction.value?.custom_config,
+    })
+    ElMessage.success(editingId.value === null ? '已创建' : '已保存')
     formVisible.value = false
     await store.fetchAll()
   } catch (err: any) {
@@ -374,7 +372,7 @@ async function handleDelete(action: MultiavatarAction) {
     return // 用户取消
   }
   try {
-    await deleteMultiavatar(livestream.ltBaseUrl, action.id)
+    await deleteAction(livestream.serviceConfig, action.id)
     ElMessage.success('已删除')
     await store.fetchAll()
   } catch (err: any) {

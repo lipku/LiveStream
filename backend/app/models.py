@@ -110,10 +110,18 @@ class AppSettings(Base):
     __tablename__ = "app_settings"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    # 数字人服务模式：
+    #   local — 直连本地 LiveTalking 引擎（无鉴权）
+    #   cloud — 直连云服务（gin-vue-admin），接口走 /stream 前缀并带 x-token
+    livetalking_mode: Mapped[str] = mapped_column(String(10), default="local")
     livetalking_base_url: Mapped[str] = mapped_column(String(300), default="http://127.0.0.1:8010")
+    # 云服务 API 根地址（到 /api 为止，默认指向云平台）与访问 Token
+    cloud_base_url: Mapped[str] = mapped_column(String(300), default="https://www.livetalking.top/api")
+    cloud_token: Mapped[str] = mapped_column(String(1000), default="")
     # LiveTalking 输出方式，决定前端的连接方式：
     #   webrtc   — 前端直连 /offer 建 PeerConnection，说话事件走 datachannel
     #   其他     — 无浏览器连接（virtualcam/rtmp/rtcpush/livekit），说话事件走后端 SSE
+    # 云服务仅支持 webrtc
     livetalking_transport: Mapped[str] = mapped_column(String(20), default="webrtc")
     llm_api_key: Mapped[str] = mapped_column(String(300), default="")
     llm_base_url: Mapped[str] = mapped_column(String(300), default="https://dashscope.aliyuncs.com/compatible-mode/v1")
@@ -143,7 +151,10 @@ class AppSettings(Base):
     @classmethod
     def defaults(cls) -> dict:
         return {
+            "livetalking_mode": "local",
             "livetalking_base_url": "http://127.0.0.1:8010",
+            "cloud_base_url": "https://www.livetalking.top/api",
+            "cloud_token": "",
             "livetalking_transport": "webrtc",
             "llm_api_key": "",
             "llm_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",

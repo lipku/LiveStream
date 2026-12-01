@@ -93,6 +93,24 @@
               </el-select>
             </div>
 
+            <!-- 云服务且未启用本地 TTS：文本由云端 TTS 合成，用豆包音色 -->
+            <div v-if="store.ltMode === 'cloud' && !ttsEnabled" class="field">
+              <span class="field-label">豆包音色</span>
+              <el-select
+                v-model="cloudVoice"
+                filterable
+                allow-create
+                default-first-option
+                placeholder="服务端默认音色"
+                style="width: 100%"
+              >
+                <el-option label="服务端默认音色" :value="DEFAULT_VOICE" />
+                <el-option-group v-for="g in DOUBAO_VOICE_GROUPS" :key="g.label" :label="g.label">
+                  <el-option v-for="v in g.options" :key="v.value" :label="v.label" :value="v.value" />
+                </el-option-group>
+              </el-select>
+            </div>
+
             <div class="field field--action">
               <span class="field-label">&nbsp;</span>
               <el-button
@@ -112,7 +130,10 @@
           </div>
 
           <p class="control-hint">
-            <template v-if="store.useWebrtc">
+            <template v-if="store.ltMode === 'cloud'">
+              数字人视频由浏览器直连{{ store.serviceLabel }}建立 WebRTC 连接；云服务仅支持 WebRTC 输出
+            </template>
+            <template v-else-if="store.useWebrtc">
               数字人视频由本机直连 LiveTalking（{{ store.ltBaseUrl }}）建立 WebRTC 连接
             </template>
             <template v-else>
@@ -190,6 +211,8 @@ import { useVoicesStore } from '@/stores/voices'
 import { useAvatarsStore } from '@/stores/avatars'
 import { useMultiavatarStore } from '@/stores/multiavatar'
 import { getSettings, setTtsVoice } from '@/api/settings'
+import { DOUBAO_VOICE_GROUPS, DEFAULT_VOICE } from '@/constants/doubaoVoices'
+import { avatarThumbUrl } from '@/api/lt_service'
 import PageTitle from '@/components/layout/PageTitle.vue'
 import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
@@ -218,6 +241,8 @@ const ttsEnabled = ref(false)
 const selectedVoiceId = ref<number | null>(null)
 /** 下拉框的值：'default' 或音色 id（用字符串哨兵，避免 el-select 把 null 当成未选择） */
 const voiceChoice = ref<number | 'default'>('default')
+/** 云服务且未启用本地 TTS 时使用的豆包音色 ID（仅本次选择，不持久化） */
+const cloudVoice = ref<string>(DEFAULT_VOICE)
 const savingVoice = ref(false)
 
 async function loadTtsConfig() {
@@ -267,12 +292,13 @@ const usableAvatars = computed(() =>
 
 /** 下拉选择推导出的 offer 参数；只在 WebRTC 模式下随 offer 下发给 LiveTalking */
 const offerPreset = computed<OfferParams>(() => {
+  let preset: OfferParams = {}
   if (avatarChoice.value.startsWith('action:')) {
     const id = Number(avatarChoice.value.slice('action:'.length))
     const action = multiavatarStore.actions.find((a) => a.id === id)
     if (action) {
       const model = avatarsStore.modelTypeOf(action.avatar_id) || routeModel.value
-      return {
+      preset = {
         avatar: action.avatar_id,
         ...(model ? { model } : {}),
         ...(action.multiavatar_config.length
@@ -283,9 +309,19 @@ const offerPreset = computed<OfferParams>(() => {
   } else if (avatarChoice.value.startsWith('avatar:')) {
     const avatarId = avatarChoice.value.slice('avatar:'.length)
     const model = avatarsStore.modelTypeOf(avatarId) || routeModel.value
-    return { avatar: avatarId, ...(model ? { model } : {}) }
+    preset = { avatar: avatarId, ...(model ? { model } : {}) }
   }
-  return {}
+
+  // 云服务且未启用本地 TTS：文本由云端合成，指定豆包音色
+  if (
+    store.ltMode === 'cloud' &&
+    !ttsEnabled.value &&
+    cloudVoice.value &&
+    cloudVoice.value !== DEFAULT_VOICE
+  ) {
+    preset = { ...preset, tts: 'doubao', refaudio: cloudVoice.value }
+  }
+  return preset
 })
 
 /** 当前选择对应的形象 id：动作编排取它的待机形象 */
@@ -298,13 +334,11 @@ const previewAvatarId = computed(() => {
   return v.startsWith('avatar:') ? v.slice('avatar:'.length) : ''
 })
 
-/** 预览区垫场用的缩略图（LiveTalking 返回的完整 URL）；没选具体形象时为空 */
+/** 预览区垫场用的缩略图；没选具体形象时为空（地址规则按模式收敛在 avatarThumbUrl） */
 const previewThumbUrl = computed(() => {
   if (!previewAvatarId.value) return ''
   const a = avatarsStore.avatars.find((x) => x.avatar_id === previewAvatarId.value)
-  if (!a || !a.thumbnail) return ''
-  const v = a.updated_at || a.status || ''
-  return v ? `${a.thumbnail}?v=${encodeURIComponent(v)}` : a.thumbnail
+  return a ? avatarThumbUrl(store.serviceConfig, a) : ''
 })
 
 /** 缩略图下方的说明文字 */
@@ -393,11 +427,11 @@ const speaking = computed(() =>
   store.useWebrtc ? playerRef.value?.speaking === true : store.isSpeaking
 )
 
-// 视图被 keep-alive 缓存，用 onActivated 而非 onMounted，切回来时能拿到设置页刚改的地址
+// 视图被 keep-alive 缓存，用 onActivated 而非 onMounted，切回来时能拿到设置页刚改的配置
 onActivated(async () => {
   store.fetchStatus()
-  // 要等地址回来才知道输出方式，useWebrtc 才准
-  await store.fetchLtBaseUrl()
+  // 要等服务配置回来才知道模式与输出方式，useWebrtc 才准
+  await store.fetchLtConfig()
   loadTtsConfig()
 
   // 形象 / 动作编排下拉的数据源；非 WebRTC 时下拉隐藏，不用白拉
@@ -410,17 +444,34 @@ onActivated(async () => {
 // 已经停在直播页时，再从形象管理 / 动作编排点「使用」也会换 query，这里跟上
 watch(() => route.query, applyRouteQuery)
 
+/** 当前选择对应会话的多角色列表：与 offer 的 multiavatar_config 是同一份数据 */
+const selectedMultiavatar = computed(() => {
+  const v = avatarChoice.value
+  if (!v.startsWith('action:')) return []
+  const id = Number(v.slice('action:'.length))
+  return multiavatarStore.actions.find((a) => a.id === id)?.multiavatar_config ?? []
+})
+
 async function handleStart() {
+  const cfg = store.serviceConfig
+  if (cfg.mode === 'cloud' && (!cfg.baseUrl || !cfg.token)) {
+    ElMessage.warning('请先在系统配置里填写云服务地址与 Token')
+    return
+  }
+
   connecting.value = true
   try {
-    // webrtc：先直连 LiveTalking 建立 offer，拿到 sessionid 再交给后端驱动播放
-    // 其他 transport：后端用 LiveTalking 预建的 session，播放结束走后端 SSE
+    // 两种模式都是前端直连发 offer：
+    //   本地引擎 —— /offer
+    //   云服务   —— /stream/offer（带 x-token）
+    // 其他 transport（仅本地）由后端用预建的 session 驱动，播放结束走后端 SSE
     let sessionId = ''
     if (store.useWebrtc) {
       if (!playerRef.value) throw new Error('数字人播放器未就绪')
-      sessionId = await playerRef.value.start(store.ltBaseUrl, offerPreset.value)
+      sessionId = await playerRef.value.start(cfg, offerPreset.value)
     }
-    await store.startLive(roomId.value, sessionId, platform.value)
+    // 多角色列表随开播请求交给后端（与 offer 参数同源），用于 LLM 角色路由
+    await store.startLive(roomId.value, sessionId, platform.value, selectedMultiavatar.value)
     queueStore.startPolling()
     ElMessage.success('直播已启动，点右侧队列面板「开始播放」后开始说第一条话术')
   } catch (err: any) {

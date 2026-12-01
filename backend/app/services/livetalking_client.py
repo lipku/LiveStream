@@ -1,5 +1,12 @@
 ###############################################################################
-#  LiveTalkingClient — LiveTalking HTTP + SSE 客户端
+#  LiveTalkingClient — 数字人服务客户端（本地引擎 / 云服务 两种模式）
+#
+#  两种模式共用同一套调用流程，差异只有：
+#    local — 直连本地 LiveTalking 引擎，接口在根路径（/human、/humanaudio …），
+#            无鉴权；非 webrtc 传输时额外开 SSE 收播放事件
+#    cloud — 直连云服务（gin-vue-admin），运行时接口统一带 /stream 前缀并需要
+#            x-token；仅支持 webrtc（播放事件走前端 datachannel），
+#            单条文本上限 200 字，且不提供自定义视频素材接口
 #
 #  播放结束事件有两种来源，由 transport 决定：
 #    webrtc           — 前端直连 POST /offer 建 PeerConnection，
@@ -7,12 +14,8 @@
 #    其他(virtualcam/rtmp/rtcpush/livekit) — 前端不连视频，
 #                       LiveTalking 启动时已建好 session，本类通过 SSE 收事件
 #
-#  LiveTalking API（参考 docs/api.md）:
-#    POST /human        — 发送文字（type: "echo" 直接 TTS）
-#    POST /humanaudio   — 上传音频文件
-#    POST /is_speaking  — 查询是否正在说话
-#    POST /interrupt_talk — 打断
-#    GET  /sse?sessionid=... — SSE 事件流（接收 status: start/end）
+#  会话的多角色（multiavatar）列表由调用方通过 set_multiavatar() 注入：
+#  WebRTC 模式下它必须与 offer 参数中的 multiavatar_config 保持一致。
 ###############################################################################
 
 import asyncio
@@ -29,9 +32,12 @@ from app.utils.logger import logger
 # 非 webrtc 模式下 LiveTalking 启动时预建的 session id
 DEFAULT_SESSION_ID = "0"
 
+# 云服务单条文本上限（gin-vue-admin /stream/human 的校验值）
+CLOUD_TEXT_MAX_CHARS = 200
+
 
 class LiveTalkingError(RuntimeError):
-    """调用 LiveTalking 接口失败：HTTP 非 2xx / 响应不是 JSON / 业务 code != 0"""
+    """调用数字人服务接口失败：HTTP 非 2xx / 响应不是 JSON / 业务 code != 0"""
 
 
 def use_sse_for(transport: str) -> bool:
@@ -39,19 +45,48 @@ def use_sse_for(transport: str) -> bool:
     return (transport or "webrtc") != "webrtc"
 
 
+def create_lt_client(
+    base_url: str,
+    transport: str,
+    mode: str = "local",
+    cloud_base_url: str = "",
+    cloud_token: str = "",
+    multiavatar_random: bool = False,
+) -> "LiveTalkingClient":
+    """按配置创建客户端：云模式用云地址 + token，本地模式用引擎地址"""
+    if (mode or "local") == "cloud":
+        return LiveTalkingClient(
+            base_url=cloud_base_url,
+            multiavatar_random=multiavatar_random,
+            mode="cloud",
+            token=cloud_token,
+        )
+    return LiveTalkingClient(
+        base_url=base_url,
+        multiavatar_random=multiavatar_random,
+        transport=transport,
+        mode="local",
+    )
+
+
 class LiveTalkingClient:
-    """管理与 LiveTalking 服务器的连接（HTTP，非 webrtc 模式额外开 SSE）"""
+    """管理与数字人服务的连接（HTTP；本地非 webrtc 模式额外开 SSE）"""
 
     def __init__(
         self,
         base_url: str = "http://127.0.0.1:8010",
         multiavatar_random: bool = False,
         transport: str = "webrtc",
+        mode: str = "local",
+        token: str = "",
     ):
-        self.base_url = base_url.rstrip("/")
-        self.transport = transport or "webrtc"
+        self.mode = mode or "local"
+        self.base_url = (base_url or "").rstrip("/")
+        self.token = (token or "").strip()
+        # 云服务只提供 webrtc
+        self.transport = "webrtc" if self.is_cloud else (transport or "webrtc")
         self.session_id: Optional[str] = None
-        # 多角色：multiavatar 来自 LiveTalking admin sessions API，random 开关来自 env
+        # 多角色：由调用方注入（WebRTC 下与 offer 的 multiavatar_config 同源）
         self.multiavatar: list[dict] = []
         self.multiavatar_random = multiavatar_random
         self._http: Optional[httpx.AsyncClient] = None
@@ -60,10 +95,31 @@ class LiveTalkingClient:
         self._running = False
         self._http = httpx.AsyncClient(timeout=30.0)
 
+    @property
+    def is_cloud(self) -> bool:
+        return self.mode == "cloud"
+
+    # ── 地址与请求头 ──────────────────────────────────────────────
+
+    def _url(self, path: str) -> str:
+        """运行时接口地址：本地 /human，云端 /stream/human"""
+        path = path.lstrip("/")
+        if self.is_cloud:
+            path = f"stream/{path}"
+        return f"{self.base_url}/{path}"
+
+    def _headers(self) -> Optional[dict]:
+        """云服务需要 x-token；本地引擎无鉴权"""
+        if self.is_cloud and self.token:
+            return {"x-token": self.token}
+        return None
+
     # ── Session 管理 ──────────────────────────────────────────────
 
     async def fetch_sessions(self) -> list[dict]:
-        """获取 LiveTalking 活跃 session 列表"""
+        """获取 LiveTalking 活跃 session 列表（仅本地引擎提供）"""
+        if self.is_cloud:
+            return []
         try:
             async with httpx.AsyncClient(timeout=10) as client:
                 resp = await client.get(f"{self.base_url}/api/admin/sessions")
@@ -84,9 +140,22 @@ class LiveTalkingClient:
         self.session_id = session_id
         logger.info(f"LiveTalking session set: {session_id}")
 
+    def set_multiavatar(self, items: Optional[list[dict]]):
+        """注入会话的多角色列表（来自 offer 的 multiavatar_config）"""
+        normalized: list[dict] = []
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            avatarid = item.get("avatarid") or item.get("avatar_id")
+            if avatarid:
+                normalized.append({"avatarid": avatarid, "desc": item.get("desc", "")})
+        self.multiavatar = normalized
+        if normalized:
+            logger.info(f"Multiavatar set: {len(normalized)} avatars")
+
     async def fetch_multiavatar(self) -> list[dict]:
-        """获取当前 session 的 multiavatar 配置（来自 admin sessions API）"""
-        if not self.session_id:
+        """从引擎会话读取 multiavatar（仅本地非 webrtc 的兜底路径使用）"""
+        if self.is_cloud or not self.session_id:
             self.multiavatar = []
             return []
         sessions = await self.fetch_sessions()
@@ -113,12 +182,15 @@ class LiveTalkingClient:
 
     @staticmethod
     def _parse(resp: httpx.Response, api: str) -> dict:
-        """解析 LiveTalking 的 JSON 响应。
+        """解析数字人服务的 JSON 响应。
 
         服务端出错时返回的可能既不是预期的 JSON 也不是 200：空 body、aiohttp 的
         错误页、静态目录兜底的 HTML 都有可能。直接 resp.json() 只会抛
         JSONDecodeError，把真正的状态码和 body 一起吞掉，所以这里统一兜底，
         把这两样带进异常里。
+
+        本地引擎与云服务都用 {code, msg, data} 结构（0 成功）；云服务无鉴权/业务
+        失败时 code=7，Token 失效时 HTTP 401，这里统一转成 LiveTalkingError。
         """
         body = resp.text
         try:
@@ -127,18 +199,26 @@ class LiveTalkingClient:
             logger.error(f"LiveTalking {api} 返回非 JSON（HTTP {resp.status_code}）: {body[:200]!r}")
             raise LiveTalkingError(f"{api} HTTP {resp.status_code}: {body[:200] or '(空响应)'}")
 
+        if resp.status_code == 401:
+            raise LiveTalkingError(f"{api}: 云服务 Token 无效或已过期，请在系统配置中更新")
         if resp.status_code >= 400:
             logger.error(f"LiveTalking {api} HTTP {resp.status_code}: {str(data)[:200]}")
             raise LiveTalkingError(f"{api} HTTP {resp.status_code}: {str(data)[:200]}")
+
+        if isinstance(data, dict) and data.get("code") not in (None, 0):
+            logger.warning(f"LiveTalking {api} returned error: {str(data)[:200]}")
+            raise LiveTalkingError(f"{api}: {data.get('msg') or data}")
 
         return data
 
     # ── 连接 ──────────────────────────────────────────────────────
 
     async def connect(self):
-        """绑定 session；非 webrtc 模式额外启动 SSE 监听"""
+        """绑定 session；本地非 webrtc 模式额外启动 SSE 监听"""
         if not self.session_id:
             raise ValueError("session_id not set, call set_session() first")
+        if self.is_cloud and not self.base_url:
+            raise LiveTalkingError("云服务地址未配置，请在系统配置中填写")
 
         # 重复 connect 时先清掉上一次的监听与回调，避免任务泄漏 / 重复触发
         if self._sse_task or self._playback_callbacks:
@@ -146,14 +226,13 @@ class LiveTalkingClient:
 
         self._running = True
 
-        # 获取多角色配置（供随机形象 / LLM 自动选择角色使用）
-        await self.fetch_multiavatar()
-
         if use_sse_for(self.transport):
             self._sse_task = asyncio.create_task(self._sse_connect())
             logger.info(f"LiveTalkingClient connected via SSE (transport={self.transport}, session={self.session_id})")
         else:
-            logger.info(f"LiveTalkingClient connected (transport=webrtc, session={self.session_id})")
+            logger.info(
+                f"LiveTalkingClient connected via {self.mode} (transport={self.transport}, session={self.session_id})"
+            )
 
     async def disconnect(self):
         """断开连接，停止 SSE 监听"""
@@ -170,7 +249,7 @@ class LiveTalkingClient:
         self._playback_callbacks.clear()
         logger.info("LiveTalkingClient disconnected")
 
-    # ── SSE 监听（非 webrtc 模式的播放状态）─────────────────────────
+    # ── SSE 监听（本地非 webrtc 模式的播放状态）─────────────────────
 
     async def _sse_connect(self):
         """SSE 客户端：GET /sse?sessionid=... → 监听播放 start/end 事件"""
@@ -260,13 +339,19 @@ class LiveTalkingClient:
     # ── 发送 ──────────────────────────────────────────────────────
 
     async def send_text(self, text: str, avatarid: Optional[str] = None):
-        """通过 /human 接口发送文字（echo 模式直接 TTS）。
+        """发送文字（echo 模式直接 TTS）。
 
         avatarid 显式传入时优先使用（如 LLM 自动选择的角色）；
         否则在开启随机形象且存在多个角色时随机选择。
+        云服务单条文本有 200 字上限，超出直接报错（由播放队列跳过并提示）。
         """
         if not self._http:
             raise RuntimeError("Not connected")
+
+        if self.is_cloud and len(text) > CLOUD_TEXT_MAX_CHARS:
+            raise LiveTalkingError(
+                f"云服务单条文本最多 {CLOUD_TEXT_MAX_CHARS} 字（当前 {len(text)} 字），请拆分话术"
+            )
 
         avatarid = avatarid or self._pick_random_avatar()
         payload = {
@@ -277,15 +362,11 @@ class LiveTalkingClient:
         if avatarid:
             payload["avatarid"] = avatarid
 
-        resp = await self._http.post(f"{self.base_url}/human", json=payload)
-        data = self._parse(resp, "/human")
-        if data.get("code") != 0:
-            logger.warning(f"LiveTalking /human returned error: {data}")
-            raise LiveTalkingError(f"/human: {data.get('msg') or data}")
-        return data
+        resp = await self._http.post(self._url("/human"), json=payload, headers=self._headers())
+        return self._parse(resp, "/human")
 
     async def send_audio(self, audio_path: str, avatarid: Optional[str] = None):
-        """通过 /humanaudio 接口上传音频文件。
+        """上传音频文件驱动数字人。
 
         avatarid 语义同 send_text。
         """
@@ -303,18 +384,17 @@ class LiveTalkingClient:
 
         with open(audio_path, "rb") as f:
             resp = await self._http.post(
-                f"{self.base_url}/humanaudio",
+                self._url("/humanaudio"),
                 data=data,
                 files={"file": (os.path.basename(audio_path), f)},
+                headers=self._headers(),
             )
-        result = self._parse(resp, "/humanaudio")
-        if result.get("code") != 0:
-            logger.warning(f"LiveTalking /humanaudio returned error: {result}")
-            raise LiveTalkingError(f"/humanaudio: {result.get('msg') or result}")
-        return result
+        return self._parse(resp, "/humanaudio")
 
     async def convert_media(self, video_path: str) -> dict:
-        """上传视频到 LiveTalking 转换（解压为帧序列+音频），返回 {media_path, ...}"""
+        """上传视频转换（解压为帧序列+音频），返回 {media_path, ...}（云服务不支持）"""
+        if self.is_cloud:
+            raise LiveTalkingError("云服务不支持自定义视频素材（视频话术）")
         if not self._http:
             raise RuntimeError("Not connected")
 
@@ -323,51 +403,47 @@ class LiveTalkingClient:
 
         with open(video_path, "rb") as f:
             resp = await self._http.post(
-                f"{self.base_url}/convert_custom_media",
+                self._url("/convert_custom_media"),
                 files={"file": (os.path.basename(video_path), f)},
             )
         data = self._parse(resp, "/convert_custom_media")
-        if data.get("code") != 0:
-            logger.error(f"convert_custom_media failed: {data}")
-            raise LiveTalkingError(f"Convert media failed: {data.get('msg', 'unknown')}")
         logger.info(f"Media converted: {data['data']['media_path']}")
         return data["data"]
 
     async def load_media(self, media_path: str):
-        """加载预转换的媒体并播放"""
+        """加载预转换的媒体并播放（云服务不支持）"""
+        if self.is_cloud:
+            raise LiveTalkingError("云服务不支持自定义视频素材（视频话术）")
         if not self._http:
             raise RuntimeError("Not connected")
 
         resp = await self._http.post(
-            f"{self.base_url}/load_custom_media",
+            self._url("/load_custom_media"),
             json={
                 "sessionid": self.session_id,
                 "media_path": media_path,
             },
         )
-        data = self._parse(resp, "/load_custom_media")
-        if data.get("code") != 0:
-            logger.warning(f"load_custom_media error: {data}")
-            raise LiveTalkingError(f"/load_custom_media: {data.get('msg') or data}")
-        return data
+        return self._parse(resp, "/load_custom_media")
 
     async def interrupt(self):
         """打断当前说话"""
         if not self._http:
             return
         resp = await self._http.post(
-            f"{self.base_url}/interrupt_talk",
+            self._url("/interrupt_talk"),
             json={"sessionid": self.session_id},
+            headers=self._headers(),
         )
         return self._parse(resp, "/interrupt_talk")
 
     async def is_speaking(self) -> bool:
-        """查询数字人是否正在说话（轮询降级方案）"""
-        if not self._http:
+        """查询数字人是否正在说话（轮询降级方案；云服务未开放该接口）"""
+        if not self._http or self.is_cloud:
             return False
         try:
             resp = await self._http.post(
-                f"{self.base_url}/is_speaking",
+                self._url("/is_speaking"),
                 json={"sessionid": self.session_id},
             )
             data = self._parse(resp, "/is_speaking")

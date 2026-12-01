@@ -71,6 +71,15 @@ async def update_persona(data: PersonaUpdate, db: AsyncSession = Depends(get_db)
 
 from app.models import AppSettings
 
+# 这些配置变化时必须重建数字人客户端（模式 / 地址 / 传输 / 云 Token）
+_LT_SETTING_KEYS = {
+    "livetalking_mode",
+    "livetalking_base_url",
+    "livetalking_transport",
+    "cloud_base_url",
+    "cloud_token",
+}
+
 
 async def _get_settings(db: AsyncSession) -> AppSettings:
     result = await db.execute(select(AppSettings).limit(1))
@@ -93,10 +102,35 @@ async def get_settings(db: AsyncSession = Depends(get_db)):
 async def update_settings(data: dict, db: AsyncSession = Depends(get_db)):
     s = await _get_settings(db)
     allowed = set(AppSettings.defaults().keys())
+    mode = data.get("livetalking_mode")
+    if mode is not None and mode not in ("local", "cloud"):
+        raise HTTPException(status_code=400, detail="livetalking_mode 只能是 local 或 cloud")
+
+    # 数字人连接相关字段是否真的变了：只在变化时重建客户端，
+    # 否则改个 LLM Key 也会把正在直播的会话绑定冲掉
+    lt_changed = False
     for k, v in data.items():
         if k in allowed and v is not None:
+            if k in _LT_SETTING_KEYS and getattr(s, k) != v:
+                lt_changed = True
             setattr(s, k, v)
     await db.commit()
+
+    # 重建客户端，避免出现「前端已切到云服务、后端仍在连本地引擎」的错配
+    if lt_changed:
+        from app.main import app
+        from app.services.livetalking_client import create_lt_client
+
+        app.state.lt_client = create_lt_client(
+            base_url=s.livetalking_base_url,
+            transport=s.livetalking_transport,
+            mode=s.livetalking_mode,
+            cloud_base_url=s.cloud_base_url,
+            cloud_token=s.cloud_token,
+            multiavatar_random=_settings.multiavatar_random,
+        )
+        logger.info(f"Digital human client rebuilt (mode={s.livetalking_mode})")
+
     logger.info("Settings updated")
     return {"code": 0, "data": s.to_dict()}
 
@@ -114,7 +148,7 @@ async def reload_settings(db: AsyncSession = Depends(get_db)):
 
     from app.main import app
     from app.services.llm_service import LLMService
-    from app.services.livetalking_client import LiveTalkingClient
+    from app.services.livetalking_client import create_lt_client
 
     # 重建 LLM service（传入 DB 中的最新配置）
     persona = await _get_or_create_persona(db)
@@ -133,11 +167,14 @@ async def reload_settings(db: AsyncSession = Depends(get_db)):
         logger.warning(f"Knowledge base re-init skipped: {e}")
     app.state.llm_service = new_llm
 
-    # 重建 LiveTalking client（transport 决定播放事件走 datachannel 还是 SSE）
-    app.state.lt_client = LiveTalkingClient(
+    # 重建数字人客户端（模式 / 地址 / Token / transport 决定接口前缀与播放事件来源）
+    app.state.lt_client = create_lt_client(
         base_url=s.livetalking_base_url,
-        multiavatar_random=_settings.multiavatar_random,
         transport=s.livetalking_transport,
+        mode=s.livetalking_mode,
+        cloud_base_url=s.cloud_base_url,
+        cloud_token=s.cloud_token,
+        multiavatar_random=_settings.multiavatar_random,
     )
 
     # 重建 TTS service
@@ -772,15 +809,30 @@ async def upload_file(
     os.makedirs(UPLOAD_DIR, exist_ok=True)
 
     if script.type == "video":
+        # 云服务没有 convert_custom_media / load_custom_media，视频话术不可用
+        s = await _get_settings(db)
+        if s.livetalking_mode == "cloud":
+            raise HTTPException(
+                status_code=400,
+                detail="云服务不支持视频话术，请改用文字或音频话术",
+            )
+
         # 视频：先存本地，再调 LiveTalking convert_custom_media 转换
         ext = os.path.splitext(file.filename or "video.mp4")[1]
         local_path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}{ext}")
         with open(local_path, "wb") as f:
             f.write(content)
 
-        from app.services.livetalking_client import LiveTalkingClient
+        from app.services.livetalking_client import create_lt_client
         from app.main import app as main_app
-        lt = main_app.state.lt_client or LiveTalkingClient(base_url=_settings.livetalking_base_url)
+        lt = main_app.state.lt_client or create_lt_client(
+            base_url=_settings.livetalking_base_url,
+            transport=s.livetalking_transport,
+            mode=s.livetalking_mode,
+            cloud_base_url=s.cloud_base_url,
+            cloud_token=s.cloud_token,
+            multiavatar_random=_settings.multiavatar_random,
+        )
         result_data = await lt.convert_media(local_path)
         script.file_path = result_data["media_path"]  # 存 media_path，不是本地路径
         # 转换完成后删除本地临时视频文件
@@ -1267,11 +1319,22 @@ async def start_livestream(req: LivestreamStartRequest):
         persona = await _get_or_create_persona(db)
         llm.persona = persona.to_dict()
 
-    # 2. 连接 LiveTalking
+    # 2. 连接数字人服务
+    #    会话的多角色列表一律以 offer 参数为准（前端在开播请求里带上同一份
+    #    multiavatar_config），后端不再向引擎查询会话配置。
     #    webrtc   — session 由前端 offer 创建，播放结束走前端 datachannel → /ws
-    #    其他     — LiveTalking 启动时已建好 session（virtualcam/rtmp 固定为 '0'），播放结束走后端 SSE
+    #    其他     — LiveTalking 启动时已建好 session（virtualcam/rtmp 固定为 '0'），
+    #               播放结束走后端 SSE；此时前端没有 offer，回退到引擎会话配置
+    is_cloud = getattr(lt_client, "is_cloud", False)
+    if is_cloud and not req.session_id:
+        raise HTTPException(status_code=400, detail="云服务需要浏览器先建立 WebRTC 会话（session_id 为空）")
+
     session_id = req.session_id or DEFAULT_SESSION_ID
     lt_client.set_session(session_id)
+    lt_client.set_multiavatar(req.multiavatar)
+    # 本地非 webrtc 时前端没有 offer，退回到引擎会话里的多角色配置
+    if not req.multiavatar and not is_cloud and use_sse_for(lt_client.transport):
+        await lt_client.fetch_multiavatar()
     await lt_client.connect()
 
     # ── 播放调度 ──

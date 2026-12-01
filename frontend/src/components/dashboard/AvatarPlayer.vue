@@ -54,7 +54,8 @@
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { TopRight, VideoCamera } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { postOffer } from '@/api/livetalking'
+import { postOffer } from '@/api/lt_service'
+import type { LtServiceConfig } from '@/api/lt_service'
 import { wsClient } from '@/api/ws'
 import type { OfferParams } from '@/types'
 
@@ -144,7 +145,7 @@ function waitIceGathering(pc: RTCPeerConnection, timeoutMs = 8000): Promise<void
   })
 }
 
-async function negotiate(peer: RTCPeerConnection, baseUrl: string, params?: OfferParams) {
+async function negotiate(peer: RTCPeerConnection, config: LtServiceConfig, params?: OfferParams) {
   peer.addTransceiver('video', { direction: 'recvonly' })
   peer.addTransceiver('audio', { direction: 'recvonly' })
 
@@ -153,7 +154,7 @@ async function negotiate(peer: RTCPeerConnection, baseUrl: string, params?: Offe
   await waitIceGathering(peer)
 
   const local = peer.localDescription!
-  const res = await postOffer(baseUrl, { sdp: local.sdp, type: local.type, ...params })
+  const res = await postOffer(config, { sdp: local.sdp, type: local.type, ...params })
 
   sessionId.value = res.sessionid
   await peer.setRemoteDescription({ sdp: res.sdp, type: res.type } as RTCSessionDescriptionInit)
@@ -162,9 +163,10 @@ async function negotiate(peer: RTCPeerConnection, baseUrl: string, params?: Offe
 /**
  * 发起 offer 建立连接，返回 offer 创建的 sessionid
  *
- * params 可指定本次会话使用的形象（形象管理 / 动作编排页「使用」时传入）。
+ * config 决定连本地引擎还是云服务（云服务带 x-token）；params 可指定本次会话
+ * 使用的形象与多角色列表（形象管理 / 动作编排页「使用」时传入）。
  */
-async function start(baseUrl: string, params?: OfferParams): Promise<string> {
+async function start(config: LtServiceConfig, params?: OfferParams): Promise<string> {
   if (pc) stop()
 
   starting.value = true
@@ -196,7 +198,7 @@ async function start(baseUrl: string, params?: OfferParams): Promise<string> {
     channel.addEventListener('close', () => console.log('[datachannel] close'))
     channel.addEventListener('message', handleDataChannelMessage)
 
-    await negotiate(peer, baseUrl, params)
+    await negotiate(peer, config, params)
     return sessionId.value
   } catch (err: any) {
     ElMessage.error(err.message || '连接数字人失败')

@@ -132,7 +132,7 @@ export interface WSMessage {
   [key: string]: any
 }
 
-// ── Avatar（形象管理，来自 LiveTalking /api/avatar）──
+// ── Avatar（形象管理，本地来自 /api/avatar，云端来自 /avatar/list）──
 export interface AdminAvatar {
   avatar_id: string
   name: string
@@ -143,6 +143,12 @@ export interface AdminAvatar {
   thumbnail: string
   created_at: string
   updated_at: string
+  /** 云服务：形象记录主键，更新/删除需要（本地按 avatar_id 操作） */
+  id?: number
+  /** 云服务：生成任务 id，用于刷新页面后恢复轮询 */
+  task_id?: string
+  /** 云服务：是否公开 */
+  is_public?: boolean
 }
 
 /** LiveTalking 生成任务状态 */
@@ -155,11 +161,13 @@ export interface AvatarTask {
   error_msg: string
 }
 
-// ── 动作编排（multiavatar，来自 LiveTalking /api/multiavatar）──
-/** 实时切换形象列表项（不含 imgcache_num） */
+// ── 动作编排（本地 /api/multiavatar，云端 /customAction）──
+/** 实时切换形象列表项；云端序列化还会带上 id / imgcache_num 等字段，透传即可 */
 export interface MultiavatarItem {
   avatarid: string
   desc?: string
+  id?: number
+  imgcache_num?: number
 }
 
 export interface MultiavatarAction {
@@ -170,6 +178,8 @@ export interface MultiavatarAction {
   description: string
   created_at: string
   updated_at: string
+  /** 云服务：动作素材配置（本应用不改动，编辑时原样回传避免清空） */
+  custom_config?: any[]
 }
 
 /** 发起 WebRTC offer 时可附带的会话参数 */
@@ -177,4 +187,8 @@ export interface OfferParams {
   avatar?: string
   model?: string
   multiavatar_config?: string
+  /** 云服务：TTS 处理器类型（豆包为 doubao） */
+  tts?: string
+  /** 云服务：参考音色（豆包音色 ID） */
+  refaudio?: string
 }

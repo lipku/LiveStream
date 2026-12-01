@@ -119,8 +119,12 @@ class DanmakuEvent(BaseModel):
 class LivestreamStartRequest(BaseModel):
     room_id: str = Field(default="")
     # webrtc 模式传前端 offer 返回的 sessionid；其他 transport 留空（后端用 LiveTalking 预建的 "0"）
+    # 云服务仅支持 webrtc，session_id 必填
     session_id: str = Field(default="")
     platform: str = Field(default="bilibili")
+    # 会话的多角色列表，来自 offer 参数里的 multiavatar_config（前端同一份数据）
+    # 用于随机形象与 LLM 角色路由；为空表示不做多角色切换
+    multiavatar: list[dict] = Field(default_factory=list)
 
 
 class LivestreamStatusResponse(BaseModel):

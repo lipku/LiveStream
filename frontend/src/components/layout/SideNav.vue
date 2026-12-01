@@ -41,7 +41,7 @@
         <i class="conn-dot" :class="{ on: wsConnected }" />
         <span>{{ wsConnected ? '已连接后端服务' : '后端服务未连接' }}</span>
       </div>
-      <div class="conn-hint">LiveTalking · {{ livestream.ltBaseUrl }}</div>
+      <div class="conn-hint">{{ livestream.serviceLabel }}</div>
     </div>
   </nav>
 </template>

@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { listAvatars } from '@/api/admin'
+import { listAvatars } from '@/api/lt_service'
 import { useLivestreamStore } from '@/stores/livestream'
 import type { AdminAvatar } from '@/types'
 
@@ -12,7 +12,7 @@ export const useAvatarsStore = defineStore('avatars', () => {
   async function fetchAll() {
     loading.value = true
     try {
-      avatars.value = await listAvatars(livestream.ltBaseUrl)
+      avatars.value = await listAvatars(livestream.serviceConfig)
     } finally {
       loading.value = false
     }
@@ -27,5 +27,9 @@ export const useAvatarsStore = defineStore('avatars', () => {
     return avatars.value.find((a) => a.avatar_id === avatarId)?.name || ''
   }
 
-  return { avatars, loading, fetchAll, modelTypeOf, nameOf }
+  function find(avatarId: string): AdminAvatar | undefined {
+    return avatars.value.find((a) => a.avatar_id === avatarId)
+  }
+
+  return { avatars, loading, fetchAll, modelTypeOf, nameOf, find }
 })

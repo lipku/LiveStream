@@ -3,7 +3,7 @@
     <PageTitle
       eyebrow="SYSTEM"
       title="系统配置"
-      description="配置 LiveTalking 引擎地址、大模型与向量服务、以及本地 TTS 合成服务。修改后点「应用并重启服务」生效。"
+      description="配置数字人服务（本地 LiveTalking 或云服务）、大模型与向量服务、以及本地 TTS 合成服务。修改后点「应用并重启服务」生效。"
     >
       <template #actions>
         <el-button @click="handleReset">重置</el-button>
@@ -13,23 +13,70 @@
     </PageTitle>
 
     <el-card style="margin-bottom: 14px">
-      <template #header><span><el-icon><Connection /></el-icon> 服务连接</span></template>
+      <template #header>
+        <span><el-icon><Connection /></el-icon> 服务连接</span>
+        <el-button
+          v-if="form.livetalking_mode === 'cloud'"
+          size="small"
+          style="float: right"
+          :loading="testingCloud"
+          @click="handleTestCloud"
+        >
+          测试连接
+        </el-button>
+      </template>
       <el-form :model="form" label-width="160px" style="max-width: 600px">
-        <el-form-item label="LiveTalking URL">
-          <el-input v-model="form.livetalking_base_url" placeholder="http://127.0.0.1:8010" />
+        <el-form-item label="数字人服务">
+          <el-radio-group v-model="form.livetalking_mode">
+            <el-radio value="local">本地 LiveTalking</el-radio>
+            <el-radio value="cloud">云服务</el-radio>
+          </el-radio-group>
         </el-form-item>
-        <el-form-item label="输出方式">
-          <el-select v-model="form.livetalking_transport" style="width: 100%">
-            <el-option label="WebRTC（浏览器直连播放）" value="webrtc" />
-            <el-option label="虚拟摄像头（virtualcam）" value="virtualcam" />
-            <!-- <el-option label="RTMP 推流" value="rtmp" />
-            <el-option label="WebRTC 推流（rtcpush）" value="rtcpush" />
-            <el-option label="LiveKit" value="livekit" /> -->
-          </el-select>
-          <span style="color: #8390a5; font-size: 11px">
-            需与 LiveTalking 启动时的 --transport 一致。非 WebRTC 时浏览器不播放视频
-          </span>
-        </el-form-item>
+
+        <template v-if="form.livetalking_mode === 'local'">
+          <el-form-item label="LiveTalking URL">
+            <el-input v-model="form.livetalking_base_url" placeholder="http://127.0.0.1:8010" />
+          </el-form-item>
+          <el-form-item label="输出方式">
+            <el-select v-model="form.livetalking_transport" style="width: 100%">
+              <el-option label="WebRTC（浏览器直连播放）" value="webrtc" />
+              <el-option label="虚拟摄像头（virtualcam）" value="virtualcam" />
+              <!-- <el-option label="RTMP 推流" value="rtmp" />
+              <el-option label="WebRTC 推流（rtcpush）" value="rtcpush" />
+              <el-option label="LiveKit" value="livekit" /> -->
+            </el-select>
+            <span style="color: #8390a5; font-size: 11px">
+              需与 LiveTalking 启动时的 --transport 一致。非 WebRTC 时浏览器不播放视频
+            </span>
+          </el-form-item>
+        </template>
+
+        <template v-else>
+          <el-form-item label="云服务 API 地址">
+            <el-input v-model="form.cloud_base_url" placeholder="https://www.livetalking.top/api" />
+            <div class="form-hint">
+              接口路径直接拼接在其后，例如
+              {{ (form.cloud_base_url || DEFAULT_CLOUD_BASE_URL).replace(/\/+$/, '') }}/stream/offer
+            </div>
+          </el-form-item>
+          <el-form-item label="Token">
+            <el-input v-model="form.cloud_token" type="password" show-password placeholder="云平台申请的 x-token" />
+            <div class="form-hint">
+              在
+              <el-link type="primary" href="https://www.livetalking.top" target="_blank" rel="noopener">
+                https://www.livetalking.top
+              </el-link>
+              获取 Token，随请求头 x-token 发送；云服务仅支持 WebRTC 输出
+            </div>
+          </el-form-item>
+          <el-alert
+            v-if="cloudTestResult"
+            :type="cloudTestResult.ok ? 'success' : 'error'"
+            :title="cloudTestResult.message"
+            :closable="false"
+            show-icon
+          />
+        </template>
       </el-form>
     </el-card>
 
@@ -239,8 +286,9 @@ import type { UploadFile } from 'element-plus'
 import {
   getSettings, updateSettings, reloadSettings,
   testLLM, testEmbedding, listLlmModels, listEmbeddingModels,
-  listTtsModels, testTts, type ServiceTestResult,
+  listTtsModels, testTts, type ServiceTestResult, type AppSettingsData,
 } from '@/api/settings'
+import { testCloudConnection } from '@/api/cloud'
 import PageTitle from '@/components/layout/PageTitle.vue'
 import { PROVIDERS, EMBEDDING_PROVIDERS, inferProvider } from '@/constants/providers'
 import { useLivestreamStore } from '@/stores/livestream'
@@ -252,10 +300,12 @@ const reloading = ref(false)
 const testingLLM = ref(false)
 const testingEmbedding = ref(false)
 const testingTTS = ref(false)
+const testingCloud = ref(false)
 const fetchingModels = ref(false)
 const llmTestResult = ref<ServiceTestResult | null>(null)
 const embeddingTestResult = ref<ServiceTestResult | null>(null)
 const ttsTestResult = ref<ServiceTestResult | null>(null)
+const cloudTestResult = ref<{ ok: boolean; message: string } | null>(null)
 /** TTS 测试用的参考音频（音色克隆），仅用于测试，不写入音色库 */
 const ttsTestFile = ref<File | null>(null)
 const ttsTestRefText = ref('')
@@ -263,8 +313,14 @@ const ttsTestFileList = computed(() =>
   ttsTestFile.value ? [{ name: ttsTestFile.value.name, uid: 1 }] : []
 )
 
+/** 云服务默认 API 地址（云平台），Token 在同一站点申请 */
+const DEFAULT_CLOUD_BASE_URL = 'https://www.livetalking.top/api'
+
 const form = reactive({
+  livetalking_mode: 'local' as 'local' | 'cloud',
   livetalking_base_url: '',
+  cloud_base_url: DEFAULT_CLOUD_BASE_URL,
+  cloud_token: '',
   livetalking_transport: 'webrtc',
   llm_api_key: '',
   llm_base_url: '',
@@ -278,6 +334,16 @@ const form = reactive({
   // tts_voice_id 不在这里：它由「直播控制」页的音色选择维护，
   // 放进表单会被「保存配置」用页面加载时的旧值覆盖。
 })
+
+/** 服务连接相关字段：变化时需要重建后端客户端，保存后自动触发一次重载 */
+const SERVICE_KEYS = [  'livetalking_mode',
+  'livetalking_base_url',
+  'cloud_base_url',
+  'cloud_token',
+  'livetalking_transport',
+] as const
+/** 载入时的服务连接快照，用于判断「保存配置」是否需要重载后端 */
+let serviceSnapshot = ''
 
 // 供应商列表维护在 src/constants/providers.ts，新增供应商只需改那个文件
 const llmProvider = ref('qwen')
@@ -391,13 +457,39 @@ async function handleFetchEmbeddingModels() {
 async function loadForm() {
   const s = await getSettings()
   Object.assign(form, s)
+  // tts_voice_id 由「直播控制」的音色选择维护，放进本页表单会被旧值覆盖
   delete (form as Record<string, unknown>).tts_voice_id
+  // 云服务地址留空时给出云平台默认值，用户只需填 Token
+  if (!form.cloud_base_url) form.cloud_base_url = DEFAULT_CLOUD_BASE_URL
   // 供应商由 Base URL 反推；Embedding 不支持 DeepSeek，回显为自定义
   llmProvider.value = inferProvider(s.llm_base_url)
   const embProvider = inferProvider(s.embedding_base_url)
   embeddingProvider.value = embProvider === 'deepseek' ? 'custom' : embProvider
   llmModels.value = []
   embeddingModels.value = []
+  serviceSnapshot = serviceSignature()
+  cloudTestResult.value = null
+}
+
+/** 服务连接字段的快照，用于判断保存后是否需要重载后端 */
+function serviceSignature(): string {
+  return SERVICE_KEYS.map((k) => String(form[k] ?? '')).join('\u0001')
+}
+
+/** 云服务连通性测试：浏览器直连，同时验证 Token 与 CORS */
+async function handleTestCloud() {
+  testingCloud.value = true
+  cloudTestResult.value = null
+  try {
+    cloudTestResult.value = await testCloudConnection({
+      baseUrl: form.cloud_base_url,
+      token: form.cloud_token,
+    })
+  } catch (err: any) {
+    cloudTestResult.value = { ok: false, message: err?.message || '连接失败' }
+  } finally {
+    testingCloud.value = false
+  }
 }
 
 onMounted(async () => {
@@ -406,14 +498,40 @@ onMounted(async () => {
   } catch { /* ignore */ }
 })
 
+/** 校验并保存；返回最新配置（校验失败返回 null） */
+async function saveForm(): Promise<AppSettingsData | null> {
+  if (form.livetalking_mode === 'cloud') {
+    if (!form.cloud_base_url.trim()) {
+      ElMessage.warning('请填写云服务 API 地址')
+      return null
+    }
+    if (!form.cloud_token.trim()) {
+      ElMessage.warning('请填写云服务 Token')
+      return null
+    }
+  }
+  const updated = await updateSettings(form)
+  // 立即同步到 store：其他页面被 keep-alive 缓存，不会重新读取配置
+  livestream.setLtConfig(updated)
+  return updated
+}
+
 async function handleSave() {
   saving.value = true
   try {
-    const updated = await updateSettings(form)
-    // 立即同步到 store：其他页面被 keep-alive 缓存，不会重新读取配置
-    livestream.setLtConfig(updated.livetalking_base_url, updated.livetalking_transport)
-    ElMessage.success('配置已保存')
-  } finally {
+    const updated = await saveForm()
+    if (!updated) return
+    // 服务连接变化时必须重载后端，否则会出现「前端走云、后端连本地」的错配
+    const changed = serviceSignature() !== serviceSnapshot
+    if (changed) {
+      await reloadSettings()
+      serviceSnapshot = serviceSignature()
+      ElMessage.success('配置已保存，数字人服务已切换')
+    } else {
+      ElMessage.success('配置已保存')
+    }
+  } catch { /* error handled by interceptor */ }
+  finally {
     saving.value = false
   }
 }
@@ -421,10 +539,11 @@ async function handleSave() {
 async function handleReload() {
   reloading.value = true
   try {
-    const updated = await updateSettings(form)
-    livestream.setLtConfig(updated.livetalking_base_url, updated.livetalking_transport)
+    const updated = await saveForm()
+    if (!updated) return
     await reloadSettings()
-    ElMessage.success('配置已应用，LLM 和 Embedding 已重载')
+    serviceSnapshot = serviceSignature()
+    ElMessage.success('配置已应用，数字人服务、LLM 和 Embedding 已重载')
   } catch { /* error handled by interceptor */ }
   finally {
     reloading.value = false

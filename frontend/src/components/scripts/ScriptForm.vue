@@ -7,7 +7,7 @@
       <el-radio-group v-model="form.type">
         <el-radio value="text">文字</el-radio>
         <el-radio value="audio">音频</el-radio>
-        <el-radio value="video">视频</el-radio>
+        <el-radio v-if="!isCloud" value="video">视频</el-radio>
       </el-radio-group>
     </el-form-item>
     <el-form-item v-if="form.type === 'text'" label="内容">
@@ -15,8 +15,13 @@
         v-model="form.content"
         type="textarea"
         :rows="3"
+        :maxlength="isCloud ? 200 : undefined"
+        :show-word-limit="isCloud"
         placeholder="输入话术文字内容..."
       />
+      <div v-if="isCloud" style="font-size: 12px; color: #909399; line-height: 1.6">
+        云服务单条文本上限 200 字，超出会在播放时被跳过
+      </div>
     </el-form-item>
     <el-form-item v-if="form.type === 'audio'" label="音频">
       <el-upload
@@ -57,12 +62,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { createScript, uploadFile } from '@/api/scripts'
+import { useLivestreamStore } from '@/stores/livestream'
 
 const emit = defineEmits<{ created: [] }>()
+
+const livestream = useLivestreamStore()
+/** 云服务不支持视频话术（无 convert_custom_media），且单条文本有 200 字上限 */
+const isCloud = computed(() => livestream.ltMode === 'cloud')
+
+// 直接进「话术管理」时 store 可能还是默认值，先拉一次服务配置
+onMounted(() => { livestream.fetchLtConfig() })
 
 const form = reactive({ title: '', type: 'text' as string, content: '', tags: [] as string[] })
 const selectedFile = ref<File | null>(null)
