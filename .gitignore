@@ -39,6 +39,8 @@ MANIFEST
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+# 本仓库的打包配置是手写并提交的
+!backend/livestream.spec
 
 # Installer logs
 pip-log.txt

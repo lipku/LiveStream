@@ -1,0 +1,124 @@
+name: 后端 PyInstaller 打包
+
+# 推送 v* 标签 → 构建并创建 Release；也可以在 Actions 页面手动触发
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: backend-pyinstaller-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # 打 tag 时创建 / 更新 Release
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows x64
+            artifact: livestream-backend-windows-x64
+            file: backend/dist/LiveStream.exe
+          - os: macos-15
+            label: macOS Apple Silicon
+            artifact: livestream-backend-macos-arm64
+            file: backend/dist/LiveStream
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 构建前端
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: 安装后端依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install "pyinstaller>=6.10,<7"
+
+      - name: PyInstaller 打包
+        shell: bash
+        run: |
+          python -m PyInstaller \
+            --noconfirm --clean \
+            --distpath backend/dist \
+            --workpath backend/build \
+            backend/livestream.spec
+
+      # 直接启动打包产物，验证依赖收集齐全、静态资源可访问。
+      # 缺 hidden import 时往往要到运行时才报错，这一步能在 CI 里提前发现。
+      - name: 冒烟测试
+        shell: bash
+        env:
+          APP_HOST: 127.0.0.1
+          APP_PORT: '8021'
+          AUTO_OPEN_BROWSER: 'false'
+        run: |
+          "${{ matrix.file }}" &
+          APP_PID=$!
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8021/api/health >/dev/null 2>&1 \
+               && curl -fsS http://127.0.0.1:8021/ | grep -q 'id="app"'; then
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          kill "$APP_PID" 2>/dev/null || true
+          if [ "$ok" != "1" ]; then
+            echo "冒烟测试失败：可执行文件未能启动或未托管前端"
+            exit 1
+          fi
+          echo "冒烟测试通过"
+
+      - name: 上传可执行文件
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: 发布 Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载全部可执行文件
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: 创建 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
