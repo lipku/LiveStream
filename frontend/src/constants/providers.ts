@@ -40,6 +40,15 @@ export const PROVIDERS: ProviderPreset[] = [
     embeddingSupported: false,
   },
   {
+    value: 'DeepSider',
+    label: 'DeepSider',
+    // OpenAI 兼容地址必须带 /v1；少了会 301 到官网 HTML，导致模型列表解析失败
+    baseUrl: 'https://www.deepsiderapi.com/v1',
+    apiKeyUrl: 'https://www.deepsiderapi.com/?utm_source=LiveTalking',
+    defaultLlmModel: '',
+    embeddingSupported: false,
+  },
+  {
     value: 'infistar',
     label: '无限星河',
     // OpenAI 兼容地址必须带 /v1；少了会 301 到官网 HTML，导致模型列表解析失败
