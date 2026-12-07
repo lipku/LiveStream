@@ -256,9 +256,11 @@ interface ModelOption {
 
 /**
  * 模型类型选项：label 用于界面展示，value 是发给后端的真实模型名。
- * 云服务只开放高精度单人模型 / Wav2Lipls / DINet；本地引擎另外支持 Wav2Lip / MuseTalk。
+ * 云服务提供 EchoHead / 高精度单人模型 / Wav2Lipls；本地引擎另外支持 Wav2Lip / MuseTalk。
+ * EchoHead 为默认模型。
  */
 const MODEL_OPTIONS_LOCAL: ModelOption[] = [
+  { value: 'echohead', label: 'EchoHead', commercial: true },
   { value: 'ultralight', label: '高精度单人模型', commercial: true },
   { value: 'wav2lipls', label: 'Wav2Lipls', commercial: true },
   { value: 'wav2lip', label: 'Wav2Lip' },
@@ -266,9 +268,9 @@ const MODEL_OPTIONS_LOCAL: ModelOption[] = [
 ]
 
 const MODEL_OPTIONS_CLOUD: ModelOption[] = [
+  { value: 'echohead', label: 'EchoHead', commercial: true },
   { value: 'ultralight', label: '高精度单人模型', commercial: true },
   { value: 'wav2lipls', label: 'Wav2Lipls', commercial: true },
-  { value: 'dinet', label: 'DINet', commercial: true },
 ]
 
 /** 当前模式可选的模型（新建/编辑下拉用） */
@@ -281,7 +283,7 @@ const ALL_MODEL_OPTIONS = [...MODEL_OPTIONS_LOCAL, ...MODEL_OPTIONS_CLOUD]
 
 const COMMERCIAL_HINT = computed(() =>
   livestream.ltMode === 'cloud'
-    ? '云服务提供高精度单人模型 / Wav2Lipls / DINet 三种模型。'
+    ? '云服务提供 EchoHead / 高精度单人模型 / Wav2Lipls 三种模型。'
     : '标注「商用版」的模型仅商用版 LiveTalking 支持；Wav2Lip / MuseTalk 开源版可用。'
 )
 
@@ -306,8 +308,8 @@ const creating = ref(false)
 const createForm = reactive({
   name: '',
   avatar_id: '',
-  model_type: 'wav2lipls',
-  img_size: 192,
+  model_type: 'echohead',
+  img_size: 256,
   is_silence: true,
   description: '',
 })
@@ -479,8 +481,8 @@ function generateAvatarId(): string {
 function openCreate() {
   createForm.name = ''
   createForm.avatar_id = generateAvatarId()
-  createForm.model_type = 'ultralight'
-  createForm.img_size = 152
+  createForm.model_type = 'echohead'
+  createForm.img_size = 256
   createForm.is_silence = true
   createForm.description = ''
   videoFile.value = null
