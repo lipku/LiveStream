@@ -40,6 +40,15 @@ export const PROVIDERS: ProviderPreset[] = [
     embeddingSupported: false,
   },
   {
+    value: 'modelgo',
+    label: 'ModelGo',
+    // OpenAI 兼容地址必须带 /v1；少了会 301 到官网 HTML，导致模型列表解析失败
+    baseUrl: 'https://api.modelgo.ai/v1',
+    apiKeyUrl: 'https://modelgo.ai/?utm_source=livetalking&utm_medium=sponsorship&utm_content=app&campaign_id=livetalking&ad_group_id=app',
+    defaultLlmModel: '',
+    embeddingSupported: true,
+  },
+  {
     value: 'DeepSider',
     label: 'DeepSider',
     // OpenAI 兼容地址必须带 /v1；少了会 301 到官网 HTML，导致模型列表解析失败
