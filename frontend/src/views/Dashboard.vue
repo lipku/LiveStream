@@ -27,7 +27,7 @@
           </div>
 
           <div class="control-grid">
-            <!-- 数字人形象 / 动作编排：两者共用一个下拉，开播前随 offer 下发 -->
+            <!-- 数字人形象 / 实时输入源 / 动作编排：共用一个下拉，开播前随 offer 下发 -->
             <div v-if="store.useWebrtc" class="field">
               <span class="field-label">数字人形象</span>
               <el-select
@@ -37,6 +37,25 @@
                 :loading="avatarsStore.loading || multiavatarStore.loading"
               >
                 <el-option label="服务端默认形象" value="default" />
+                <!-- 实时输入源：画面来自摄像头而非预置形象，云服务端没有本地设备，只留本机摄像头 -->
+                <el-option-group label="实时输入源">
+                  <el-option label="本地摄像头（商用版）" :value="LOCAL_CAMERA_CHOICE">
+                    <span class="option-row">
+                      <span>本地摄像头</span>
+                      <el-tag size="small" type="warning" effect="plain">商用版</el-tag>
+                    </span>
+                  </el-option>
+                  <el-option
+                    v-if="store.ltMode !== 'cloud'"
+                    label="服务端摄像头（商用版）"
+                    :value="SERVER_CAMERA_CHOICE"
+                  >
+                    <span class="option-row">
+                      <span>服务端摄像头</span>
+                      <el-tag size="small" type="warning" effect="plain">商用版</el-tag>
+                    </span>
+                  </el-option>
+                </el-option-group>
                 <el-option-group v-if="usableAvatars.length" label="形象">
                   <el-option
                     v-for="a in usableAvatars"
@@ -54,6 +73,55 @@
                   />
                 </el-option-group>
               </el-select>
+            </div>
+
+            <!-- 服务端摄像头：序号就是下发给引擎的 liveavatar 数字参数 -->
+            <div v-if="isServerCamera" class="field field--index">
+              <span class="field-label">摄像头序号</span>
+              <el-input-number
+                v-model="serverCameraIndex"
+                :min="0"
+                :step="1"
+                :precision="0"
+                :disabled="store.running"
+                controls-position="right"
+              />
+            </div>
+
+            <!-- 本地摄像头：采集分辨率/帧率由浏览器 getUserMedia 生效，不下发给服务端 -->
+            <div v-if="isLocalCamera" class="field field--wide">
+              <span class="field-label">采集分辨率 / 帧率（0 = 摄像头默认）</span>
+              <div class="capture-row">
+                <el-input-number
+                  v-model="captureWidth"
+                  :min="0"
+                  :step="2"
+                  :precision="0"
+                  :disabled="store.running"
+                  controls-position="right"
+                  aria-label="采集宽度"
+                />
+                <span class="capture-sep">×</span>
+                <el-input-number
+                  v-model="captureHeight"
+                  :min="0"
+                  :step="2"
+                  :precision="0"
+                  :disabled="store.running"
+                  controls-position="right"
+                  aria-label="采集高度"
+                />
+                <el-input-number
+                  v-model="captureFps"
+                  :min="0"
+                  :step="1"
+                  :precision="0"
+                  :disabled="store.running"
+                  controls-position="right"
+                  aria-label="采集帧率"
+                />
+                <span class="capture-sep">fps</span>
+              </div>
             </div>
 
             <div class="field">
@@ -140,6 +208,14 @@
               输出方式为 {{ store.ltTransport }}：浏览器不播放视频，画面由 LiveTalking 输出到{{ transportTarget }}
             </template>
           </p>
+
+          <p v-if="isLocalCamera" class="control-note">
+            本地摄像头由浏览器采集后经 WebRTC 推给数字人服务，采集分辨率/帧率只在设备支持的档位内生效；
+            首次开播浏览器会询问摄像头权限（需 HTTPS 或 localhost 访问）。
+          </p>
+          <p v-else-if="isServerCamera" class="control-note">
+            画面取自数字人服务所在服务器上的摄像头，序号 0 通常是默认设备；
+          </p>
         </section>
 
         <!-- 数字人画面 + 字幕（仅 webrtc 模式浏览器可播放） -->
@@ -218,7 +294,7 @@ import LiveChat from '@/components/dashboard/LiveChat.vue'
 import QueueStatus from '@/components/dashboard/QueueStatus.vue'
 import AvatarPlayer from '@/components/dashboard/AvatarPlayer.vue'
 import client from '@/api/client'
-import type { OfferParams } from '@/types'
+import type { LocalCameraCapture, OfferParams } from '@/types'
 
 const route = useRoute()
 const store = useLivestreamStore()
@@ -278,12 +354,34 @@ async function handleVoiceChange(val: number | 'default') {
   }
 }
 
-// ── 数字人形象 / 动作编排 ────────────────────────────────────
-// 单形象和动作编排共用一个下拉，值编码成字符串：'default' | 'avatar:<id>' | 'action:<id>'
+// ── 数字人形象 / 实时输入源 / 动作编排 ────────────────────────
+// 单形象、实时输入源和动作编排共用一个下拉，值编码成字符串：
+// 'default' | 'camera:local' | 'camera:server' | 'avatar:<id>' | 'action:<id>'
 const DEFAULT_CHOICE = 'default'
+/** 本地摄像头：引擎侧 liveavatar = 'rtcrecv'，画面由浏览器采集推流 */
+const LOCAL_CAMERA_CHOICE = 'camera:local'
+/** 服务端摄像头：引擎侧 liveavatar = 摄像头序号（云服务端没有本地设备，故仅本机引擎提供） */
+const SERVER_CAMERA_CHOICE = 'camera:server'
 const avatarChoice = ref<string>(DEFAULT_CHOICE)
 /** query 里带来的 model，作为形象列表没拉到时的兜底（否则 offer 会少一个参数） */
 const routeModel = ref('')
+
+/** 服务端摄像头序号，即下发的 liveavatar 数字参数 */
+const serverCameraIndex = ref(0)
+/** 本地摄像头采集参数：0 表示该维度不限制，交给摄像头默认档位 */
+const captureWidth = ref(1280)
+const captureHeight = ref(720)
+const captureFps = ref(25)
+
+const isLocalCamera = computed(() => avatarChoice.value === LOCAL_CAMERA_CHOICE)
+const isServerCamera = computed(() => avatarChoice.value === SERVER_CAMERA_CHOICE)
+
+/** 本地摄像头采集参数，随 offer 之外的第三个入参交给播放器（服务端不用这些值） */
+const localCapture = computed<LocalCameraCapture>(() => ({
+  width: captureWidth.value || 0,
+  height: captureHeight.value || 0,
+  fps: captureFps.value || 0,
+}))
 
 /** 生成中（pending/running）的形象还起不了会话，判断和形象管理页的 canUse 一致 */
 const usableAvatars = computed(() =>
@@ -293,7 +391,13 @@ const usableAvatars = computed(() =>
 /** 下拉选择推导出的 offer 参数；只在 WebRTC 模式下随 offer 下发给 LiveTalking */
 const offerPreset = computed<OfferParams>(() => {
   let preset: OfferParams = {}
-  if (avatarChoice.value.startsWith('action:')) {
+  if (isLocalCamera.value) {
+    // rtcrecv：浏览器推流，服务端按每帧裁脸驱动，不加载预置形象
+    preset = { liveavatar: 'rtcrecv' }
+  } else if (isServerCamera.value) {
+    // 服务端自己采集：数字即摄像头序号（0 通常是默认设备）
+    preset = { liveavatar: Math.max(0, serverCameraIndex.value || 0) }
+  } else if (avatarChoice.value.startsWith('action:')) {
     const id = Number(avatarChoice.value.slice('action:'.length))
     const action = multiavatarStore.actions.find((a) => a.id === id)
     if (action) {
@@ -344,6 +448,8 @@ const previewThumbUrl = computed(() => {
 /** 缩略图下方的说明文字 */
 const previewCaption = computed(() => {
   const v = avatarChoice.value
+  if (v === LOCAL_CAMERA_CHOICE) return '预选实时源 · 本地摄像头（浏览器采集）'
+  if (v === SERVER_CAMERA_CHOICE) return `预选实时源 · 服务端摄像头 #${serverCameraIndex.value || 0}`
   if (v.startsWith('action:')) {
     const id = Number(v.slice('action:'.length))
     const action = multiavatarStore.actions.find((a) => a.id === id)
@@ -434,6 +540,13 @@ onActivated(async () => {
   await store.fetchLtConfig()
   loadTtsConfig()
 
+  // 云服务端没有本地摄像头设备，设置页切到云服务后这个选项已不在列表里，
+  // 留着会让 el-select 把内部编码原样显示出来，这里退回默认并说清楚
+  if (store.ltMode === 'cloud' && isServerCamera.value) {
+    avatarChoice.value = DEFAULT_CHOICE
+    ElMessage.warning('云服务模式不支持服务端摄像头，已切回服务端默认形象')
+  }
+
   // 形象 / 动作编排下拉的数据源；非 WebRTC 时下拉隐藏，不用白拉
   if (store.useWebrtc) {
     await Promise.allSettled([avatarsStore.fetchAll(), multiavatarStore.fetchAll()])
@@ -468,7 +581,8 @@ async function handleStart() {
     let sessionId = ''
     if (store.useWebrtc) {
       if (!playerRef.value) throw new Error('数字人播放器未就绪')
-      sessionId = await playerRef.value.start(cfg, offerPreset.value)
+      // 本地摄像头时第三个参数决定浏览器侧的采集分辨率/帧率（其余实时源忽略）
+      sessionId = await playerRef.value.start(cfg, offerPreset.value, localCapture.value)
     }
     // 多角色列表随开播请求交给后端（与 offer 参数同源），用于 LLM 角色路由
     await store.startLive(roomId.value, sessionId, platform.value, selectedMultiavatar.value)
@@ -563,11 +677,47 @@ onBeforeRouteLeave(async () => {
 .field--action {
   min-width: 140px;
 }
+/* 采集参数一行放不下（宽/高/帧率三个输入框），让它占两列 */
+.field--wide {
+  grid-column: span 2;
+}
+/* 序号只有个位数，输入框不用占满整列 */
+.field--index :deep(.el-input-number) {
+  width: 108px;
+}
+
+/* 下拉选项里的「名称 + 商用版」一行排开 */
+.option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.capture-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.capture-row :deep(.el-input-number) {
+  width: 100px;
+}
+.capture-sep {
+  font-size: 11px;
+  color: var(--muted);
+}
 
 .control-hint {
   margin: 14px 0 0;
   padding-top: 12px;
   border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+/* 实时输入源的补充说明：接在上一条提示后面，不再画分隔线 */
+.control-note {
+  margin: 8px 0 0;
   font-size: 11px;
   color: var(--muted);
   line-height: 1.6;

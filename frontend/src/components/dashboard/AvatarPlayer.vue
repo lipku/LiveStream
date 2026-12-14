@@ -2,7 +2,7 @@
   <el-card class="avatar-player" :body-style="{ padding: '0' }">
     <div class="avatar-player__stage" :class="{ 'is-live': connected }">
       <audio ref="audioElement" autoplay />
-      <video ref="videoElement" v-show="connected && !popoutOpen" autoplay playsinline />
+      <video ref="videoElement" v-show="connected" autoplay playsinline muted controls/>
       <template v-if="!connected">
         <!-- 已选形象时先拿它的缩略图垫场；取不到图（形象被删、引擎没起）就退回纯占位框 -->
         <img
@@ -17,6 +17,8 @@
           <el-icon :size="30"><VideoCamera /></el-icon>
           <b>{{ starting ? '正在连接数字人…' : '数字人直播预览区' }}</b>
           <span>{{ starting ? '正在与 LiveTalking 建立 WebRTC 连接' : '点击「开始直播」后在此查看数字人实时画面' }}</span>
+          <!-- 实时输入源（摄像头）没有预置形象图可垫场，把选择写在占位框里 -->
+          <span v-if="previewCaption && !showThumb" class="avatar-player__source">{{ previewCaption }}</span>
         </div>
         <p v-if="showThumb" class="avatar-player__caption">
           {{ starting ? '正在连接数字人…' : previewCaption }}
@@ -34,17 +36,6 @@
         <span v-if="sessionId" class="avatar-player__sid">
           Session: {{ sessionId.slice(0, 12) }}...
         </span>
-        <el-button
-          v-if="connected"
-          class="avatar-player__popout"
-          size="small"
-          text
-          title="在独立窗口按视频原始分辨率播放"
-          @click="openPopout"
-        >
-          <el-icon><TopRight /></el-icon>
-          <span>弹出预览</span>
-        </el-button>
       </div>
     </div>
   </el-card>
@@ -52,12 +43,15 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
-import { TopRight, VideoCamera } from '@element-plus/icons-vue'
+import { VideoCamera } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { postOffer } from '@/api/lt_service'
 import type { LtServiceConfig } from '@/api/lt_service'
 import { wsClient } from '@/api/ws'
-import type { OfferParams } from '@/types'
+import type { LocalCameraCapture, OfferParams } from '@/types'
+
+/** 实时输入源取值：用浏览器本地摄像头推流（服务端 rtcrecv 分支） */
+const LOCAL_CAMERA_SOURCE = 'rtcrecv'
 
 const props = withDefaults(
   defineProps<{
@@ -91,6 +85,8 @@ watch(
 
 let pc: RTCPeerConnection | null = null
 let dc: RTCDataChannel | null = null
+/** 本地摄像头流：停播时必须逐条 stop()，只关 pc 不会释放摄像头硬件 */
+let localStream: MediaStream | null = null
 
 // Firefox 在无 STUN 时只会收集 mDNS 主机候选（*.local），远程 LiveTalking 无法与
 // 这些候选建立 ICE 配对，表现为「开始直播」后一直黑屏/未连接。配置 STUN 后
@@ -145,8 +141,81 @@ function waitIceGathering(pc: RTCPeerConnection, timeoutMs = 8000): Promise<void
   })
 }
 
+/**
+ * 采集约束：0 的维度不写进约束（交给摄像头默认档位）。
+ *
+ * 尺寸用 ideal 而不是 exact —— 摄像头只支持固定档位，exact 会让整条约束失败；
+ * 实际生效值由 getSettings() 回读校验。
+ */
+function captureConstraints(capture?: LocalCameraCapture): MediaTrackConstraints {
+  const video: MediaTrackConstraints = {}
+  if (capture?.width) video.width = { ideal: capture.width }
+  if (capture?.height) video.height = { ideal: capture.height }
+  if (capture?.fps) video.frameRate = { ideal: capture.fps, max: capture.fps }
+  return video
+}
+
+/**
+ * 取本地摄像头画面（仅视频，音频始终由服务端下发）。
+ *
+ * 需要安全上下文：非 HTTPS 且非 localhost 时浏览器不提供 getUserMedia。
+ */
+async function acquireLocalCamera(capture?: LocalCameraCapture): Promise<MediaStreamTrack> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error('当前浏览器不支持摄像头采集，请用 HTTPS（或 localhost）访问')
+  }
+
+  let stream: MediaStream
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: captureConstraints(capture),
+    })
+  } catch (err: any) {
+    const name = err?.name || ''
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      throw new Error('摄像头权限被拒绝，请在浏览器地址栏允许摄像头后重试')
+    }
+    if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+      throw new Error('未找到可用的摄像头设备，请检查设备连接')
+    }
+    throw new Error(`无法获取摄像头画面：${err?.message || err}`)
+  }
+
+  localStream = stream
+  const track = stream.getVideoTracks()[0]
+  if (!track) {
+    stopLocalCamera()
+    throw new Error('摄像头未提供视频轨道')
+  }
+
+  // 设备只支持固定档位时会静默改写请求值，回读一次把差异说清楚
+  const applied = track.getSettings()
+  const askedW = capture?.width || 0
+  const askedH = capture?.height || 0
+  const mismatch =
+    (askedW > 0 && applied.width !== askedW) || (askedH > 0 && applied.height !== askedH)
+  if (mismatch && applied.width && applied.height) {
+    const asked = `${askedW > 0 ? askedW : '不限'}×${askedH > 0 ? askedH : '不限'}`
+    ElMessage.warning(
+      `摄像头实际按 ${applied.width}×${applied.height} 采集（请求 ${asked}），设备不支持所请求的分辨率`
+    )
+  }
+  return track
+}
+
+function stopLocalCamera() {
+  if (!localStream) return
+  localStream.getTracks().forEach((track) => track.stop())
+  localStream = null
+}
+
 async function negotiate(peer: RTCPeerConnection, config: LtServiceConfig, params?: OfferParams) {
-  peer.addTransceiver('video', { direction: 'recvonly' })
+  // 本地摄像头：视频轨已由 addTrack 加进来（sendrecv），不能再补一条 recvonly 的视频 m 线，
+  // 否则轨道顺序与服务端不符。其余实时源仍只收画面。
+  if (params?.liveavatar !== LOCAL_CAMERA_SOURCE) {
+    peer.addTransceiver('video', { direction: 'recvonly' })
+  }
   peer.addTransceiver('audio', { direction: 'recvonly' })
 
   const offer = await peer.createOffer()
@@ -164,9 +233,14 @@ async function negotiate(peer: RTCPeerConnection, config: LtServiceConfig, param
  * 发起 offer 建立连接，返回 offer 创建的 sessionid
  *
  * config 决定连本地引擎还是云服务（云服务带 x-token）；params 可指定本次会话
- * 使用的形象与多角色列表（形象管理 / 动作编排页「使用」时传入）。
+ * 使用的形象与多角色列表（形象管理 / 动作编排页「使用」时传入），以及实时输入源
+ * （liveavatar）；capture 只在使用本地摄像头时生效，决定浏览器侧的采集分辨率/帧率。
  */
-async function start(config: LtServiceConfig, params?: OfferParams): Promise<string> {
+async function start(
+  config: LtServiceConfig,
+  params?: OfferParams,
+  capture?: LocalCameraCapture
+): Promise<string> {
   if (pc) stop()
 
   starting.value = true
@@ -198,10 +272,22 @@ async function start(config: LtServiceConfig, params?: OfferParams): Promise<str
     channel.addEventListener('close', () => console.log('[datachannel] close'))
     channel.addEventListener('message', handleDataChannelMessage)
 
+    // 本地摄像头：先把摄像头轨加进连接再协商，视频 m 线才是 sendrecv
+    // （浏览器授权弹窗会让人等上几秒，期间用户可能已经点了停止）
+    if (params?.liveavatar === LOCAL_CAMERA_SOURCE) {
+      const track = await acquireLocalCamera(capture)
+      if (pc !== peer) {
+        stopLocalCamera()
+        throw new Error('已取消直播')
+      }
+      peer.addTrack(track, localStream!)
+    }
+
     await negotiate(peer, config, params)
     return sessionId.value
   } catch (err: any) {
-    ElMessage.error(err.message || '连接数字人失败')
+    // 「已取消直播」是用户主动停止，不该再弹错误
+    if (err?.message !== '已取消直播') ElMessage.error(err.message || '连接数字人失败')
     stop()
     throw err
   } finally {
@@ -209,131 +295,8 @@ async function start(config: LtServiceConfig, params?: OfferParams): Promise<str
   }
 }
 
-/** 独立预览窗口。关掉它就置空，重新开播时再按新流重建 */
-const popout = ref<Window | null>(null)
-/** 弹窗是否开着：开着时主窗口的视频隐藏，画面只留一份 */
-const popoutOpen = ref(false)
-
-function closePopout() {
-  if (popout.value && !popout.value.closed) popout.value.close()
-  popout.value = null
-  popoutOpen.value = false
-}
-
-/** 在独立窗口里挂一个静音 video 共享同一路 MediaStream —— 画面不重复协商，
- *  声音仍由主窗口的 audio 播放，避免两路同时出声。 */
-function renderPopout(win: Window, stream: MediaStream, width: number, height: number) {
-  const doc = win.document
-  doc.title = `数字人直播预览 · ${width}×${height}`
-
-  const style = doc.createElement('style')
-  style.textContent = `
-    html, body { margin: 0; height: 100%; background: #080d1a; overflow: hidden; }
-    body { display: flex; align-items: center; justify-content: center; }
-    video { width: 100%; height: 100%; object-fit: contain; background: #080d1a; }
-  `
-  ;(doc.head || doc.documentElement).appendChild(style)
-
-  const video = doc.createElement('video')
-  video.autoplay = true
-  video.playsInline = true
-  video.muted = true
-  video.srcObject = stream
-
-  const root = doc.body || doc.documentElement
-  root.append(video)
-  video.play().catch(() => {})
-}
-
-/**
- * 弹出独立预览窗口。
- *
- * 窗口按流的 videoWidth/videoHeight 开 —— 那是物理像素，除以 devicePixelRatio
- * 得到 CSS 尺寸后按 1:1 原生分辨率显示；屏幕放不下时再等比缩小。
- * window.open 的尺寸含窗口边框，所以开窗后量一次边框把内容区补到原生像素。
- */
-function openPopout() {
-  const video = videoElement.value
-  const stream = video?.srcObject as MediaStream | null
-  if (!video || !stream) {
-    ElMessage.warning('还没有可播放的画面')
-    return
-  }
-
-  // 已经开过就聚焦，不重复开窗
-  if (popout.value && !popout.value.closed) {
-    popout.value.focus()
-    return
-  }
-
-  // 首帧还没到时拿不到原始分辨率，开出来尺寸一定是错的
-  const nativeW = video.videoWidth
-  const nativeH = video.videoHeight
-  if (!nativeW || !nativeH) {
-    ElMessage.warning('画面还在加载，请稍候再试')
-    return
-  }
-
-  // videoWidth/videoHeight 是物理像素；窗口尺寸用的是 CSS 像素，高 DPI 屏上
-  // 除以 devicePixelRatio，才能做到「1 视频像素 = 1 屏幕像素」的原生分辨率显示。
-  const dpr = window.devicePixelRatio || 1
-  const contentW = nativeW / dpr
-  const contentH = nativeH / dpr
-  // 内容区还要能放进可用屏幕（CSS 像素），放不下再等比缩小
-  const scale = Math.min(
-    1,
-    (screen.availWidth - 40) / contentW,
-    (screen.availHeight - 40) / contentH
-  )
-  const winW = Math.round(contentW * scale)
-  const winH = Math.round(contentH * scale)
-
-  const win = window.open(
-    '',
-    'livetalking-preview',
-    `width=${winW},height=${winH},menubar=no,toolbar=no,location=no,status=no,resizable=yes`
-  )
-  if (!win) {
-    ElMessage.warning('独立窗口被拦截，请允许本站弹出窗口')
-    return
-  }
-  popout.value = win
-  popoutOpen.value = true
-
-  // 用户手动关掉弹窗时同步回来，主窗口视频恢复显示
-  win.addEventListener('beforeunload', () => {
-    popoutOpen.value = false
-    popout.value = null
-  })
-
-  try {
-    renderPopout(win, stream, nativeW, nativeH)
-  } catch {
-    // file:// 打包环境下拿不到 about:blank 的 document
-    closePopout()
-    ElMessage.error('无法创建独立预览窗口')
-    return
-  }
-
-  // 补上窗口边框，让内容区正好是原生分辨率
-  const chromeW = win.outerWidth - win.innerWidth
-  const chromeH = win.outerHeight - win.innerHeight
-  if (chromeW >= 0 && chromeH >= 0) {
-    win.resizeTo(winW + chromeW, winH + chromeH)
-  }
-  win.moveTo(
-    Math.max(0, Math.round((screen.availWidth - win.outerWidth) / 2)),
-    Math.max(0, Math.round((screen.availHeight - win.outerHeight) / 2))
-  )
-}
-
-// 断线时独立窗口没有画面了，直接关掉，免得留个黑窗
-watch(connected, (value) => {
-  if (!value) closePopout()
-})
-
 function stop() {
-  closePopout()
+  stopLocalCamera()
   dc?.close()
   dc = null
 
@@ -441,6 +404,12 @@ defineExpose({ start, stop, connected, speaking, sessionId })
   line-height: 1.6;
 }
 
+/* 已选实时输入源时的说明，比上面那句占位提示亮一点以示区分 */
+.avatar-player__source {
+  color: #c3cddf;
+  font-weight: 600;
+}
+
 /* 叠在缩略图上时给浮层加一层实一点的底 + 毛玻璃，图上才读得清 */
 .avatar-player__placeholder.is-overlay {
   background: rgba(8, 13, 26, 0.58);
@@ -457,7 +426,7 @@ defineExpose({ start, stop, connected, speaking, sessionId })
   background: var(--surface);
 }
 
-/* 会话 ID 和弹出按钮一起靠右 */
+/* 会话 ID 靠右（与左侧的连接/说话状态标签分开） */
 .avatar-player__tools {
   display: flex;
   align-items: center;
@@ -468,10 +437,5 @@ defineExpose({ start, stop, connected, speaking, sessionId })
 .avatar-player__sid {
   font-size: 11px;
   color: var(--muted);
-}
-
-.avatar-player__popout {
-  padding: 0 4px;
-  font-size: 12px;
 }
 </style>

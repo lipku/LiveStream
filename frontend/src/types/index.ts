@@ -187,8 +187,26 @@ export interface OfferParams {
   avatar?: string
   model?: string
   multiavatar_config?: string
+  /**
+   * 实时输入源，覆盖服务端启动参数 --liveavatar：
+   * 'rtcrecv' = 浏览器本地摄像头推流；数字 = 服务端摄像头序号；不传 = 用预置视频帧
+   */
+  liveavatar?: string | number
   /** 云服务：TTS 处理器类型（豆包为 doubao） */
   tts?: string
   /** 云服务：参考音色（豆包音色 ID） */
   refaudio?: string
+}
+
+/**
+ * 本地摄像头采集参数。
+ *
+ * 只在浏览器侧生效（getUserMedia 约束），不随 offer 下发给服务端 —— 服务端的
+ * --liveavatar_width/height/fps 只作用于服务端自己采集的摄像头。
+ * 任一维度为 0 表示不限制，交给摄像头默认档位。
+ */
+export interface LocalCameraCapture {
+  width: number
+  height: number
+  fps: number
 }
