@@ -1,9 +1,9 @@
 [project]
 name = "livestream-backend"
 version = "0.1.0"
-description = "Livestream Pro 数字人直播后端服务"
+description = "Livestream 数字人直播后端服务"
 # 与原先 Python 3.12 运行环境保持一致
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.10,<3.13"
 dependencies = [
     # Web Framework
     "fastapi>=0.110.0",
@@ -47,3 +47,11 @@ dependencies = [
 [tool.uv]
 # 纯应用项目，backend/ 不需要作为包安装进虚拟环境
 package = false
+
+# onnxruntime 是 chromadb 的传递依赖（向量库实际用 DashScope embedding，不跑它的
+# 默认 ONNX 模型）。官方 macOS 轮子从 1.20 起要求 macOS 13，1.24 起只剩 Apple Silicon；
+# 开发机是 Intel + macOS 12，只能用 1.19.2（macosx_11_0_universal2）。
+# 只约束 darwin/x86_64，其他平台（如 Linux 服务器）保持各自可用的版本。
+constraint-dependencies = [
+    "onnxruntime<=1.19.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
