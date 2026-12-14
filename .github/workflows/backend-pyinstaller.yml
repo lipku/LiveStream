@@ -27,10 +27,12 @@ jobs:
             label: Windows x64
             artifact: livestream-backend-windows-x64
             file: backend/dist/LiveStream.exe
+            release_name: LiveStream-windows-x64.exe
           - os: macos-15
             label: macOS Apple Silicon
             artifact: livestream-backend-macos-arm64
             file: backend/dist/LiveStream
+            release_name: LiveStream-macos-arm64.zip
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -97,11 +99,27 @@ jobs:
           fi
           echo "冒烟测试通过"
 
+      # Release 里使用带平台标识的文件名。
+      # macOS 额外打成 zip：Actions 制品上传/下载不保留文件 mode，
+      # 裸二进制会变成 644，下载后无法直接执行；zip 能保留可执行权限。
+      - name: 整理发布产物
+        shell: bash
+        run: |
+          mkdir -p backend/release
+          out="backend/release/${{ matrix.release_name }}"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            chmod +x "${{ matrix.file }}"
+            ditto -c -k "${{ matrix.file }}" "$out"
+          else
+            cp "${{ matrix.file }}" "$out"
+          fi
+          ls -l backend/release
+
       - name: 上传可执行文件
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.file }}
+          path: backend/release/${{ matrix.release_name }}
           if-no-files-found: error
           retention-days: 30
 
