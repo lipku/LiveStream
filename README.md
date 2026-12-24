@@ -1,7 +1,12 @@
 基于[LiveTalking](https://github.com/lipku/LiveTalking)的数字人直播工具  
 
 根据添加的话术循环播放，中间能够插入弹幕回复。支持根据知识库回答问题  
-<img src="./assets/livestream.png" align="middle"/>  
+
+## 效果演示
+
+[![LiveStream 效果演示](./assets/livestream.png)](https://www.bilibili.com/video/BV18bSpzxE74/)
+
+▶ [在 B 站观看完整演示视频](https://www.bilibili.com/video/BV18bSpzxE74/)
 
 ## 运行
 ### 前端 (Web)
@@ -49,7 +54,7 @@ python app/main.py
 
 ## 使用
 
-1. 在 `backend` 目录 `uv run python app/main.py` 启动后会自动打开浏览器控制台（未自动打开时访问 http://127.0.0.1:8020；设置 `AUTO_OPEN_BROWSER=false` 可关闭自动打开）   
+1. 在 `backend` 目录 `uv run python app/main.py` 启动后会自动打开浏览器控制台（未自动打开时访问 http://127.0.0.1:8020）   
 - 在系统设置项里配置数字人服务：默认直连本地 livetalking 服务器地址（可选输出方式），也可切换为「云服务」填写云平台 API 地址与 Token（云服务仅支持 WebRTC）；同时配置大模型的 apikey  
 - 在话术管理项里添加需要播放的带货话术，支持文字和音频文件。   
 - 在直播控制项里选择直播平台，点击开始直播。  
